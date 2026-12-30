@@ -65,6 +65,12 @@ describe('getItemDetailApiData', () => {
 		await expect(getItemDetailApiData('6679641922576846086')).rejects.toThrow('Item detail API returned a different video');
 	});
 
+	it('rejects conflicting post IDs even when the top-level ID matches', async () => {
+		const itemStruct = { id: '123', video: { id: '456', playAddr: 'https://example.com/other.mp4' } };
+		vi.stubGlobal('fetch', vi.fn(async () => Response.json({ itemInfo: { itemStruct } })));
+		await expect(getItemDetailApiData('123')).rejects.toThrow('different video');
+	});
+
 	it('accepts an item structure without an ID, preserving compatibility with partial responses', async () => {
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
 			ok: true,

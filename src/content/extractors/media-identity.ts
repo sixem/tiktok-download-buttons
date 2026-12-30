@@ -1,5 +1,13 @@
 import { PREVIEW_CACHE } from '@/content/download/constants';
 
+// Check every explicit post identifier. Some item-detail responses contain
+// only a URL, while data found by searching the document needs a positive ID.
+export const matchesPostId = (post, expected: string, allowMissing = false) => {
+	if (!post || !expected) return false;
+	const ids = [post.id, post.aweme_id, post.video?.id].filter(value => value != null && value !== '');
+	return ids.length ? ids.every(value => String(value) === String(expected)) : allowMissing;
+};
+
 // Signed media URLs sometimes omit the post ID. If present, every explicit
 // ID must agree. Compare as strings because TikTok IDs exceed 53 bits.
 export const readMediaIdentity = (url: URL) => {

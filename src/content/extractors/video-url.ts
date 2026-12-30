@@ -2,31 +2,9 @@ import { EXPLORE_HERO, getExplorePost } from '@/content/item-data/explore';
 import { isUsableVideoUrl } from '@/content/extractors/media-identity';
 import { getFirefoxPost } from '@/content/extractors/firefox-post-url';
 
-// Prefer direct HTTP(s) sources over blob URLs when possible.
-// Blob sources are often MediaSource-backed streams and are not reliably downloadable.
-const pickBestVideoUrl = (candidates) => {
-	const normalize = (value) => {
-		if (!value) return null;
-		const trimmed = String(value).trim();
-		return trimmed.length > 0 ? trimmed : null;
-	};
-
-	const cleaned = candidates.map(normalize).filter(Boolean);
-	if (!cleaned.length) return null;
-
-	const httpUrl = cleaned.find((url) => /^https?:/i.test(url));
-	if (httpUrl) return httpUrl;
-
-	const protocolRelative = cleaned.find((url) => url.startsWith('//'));
-	if (protocolRelative) return `https:${protocolRelative}`;
-
-	const blobUrl = cleaned.find((url) => /^blob:/i.test(url));
-	if (blobUrl) return blobUrl;
-
-	return cleaned[0];
-};
-
-export const getVideoUrlFromElement = (videoElement) => {
+// TikTok can leave the previous currentSrc in place while publishing fresh
+// source elements. Validate each candidate before choosing a fallback.
+export const getVideoUrlFromElement = (videoElement, id: string | null = null) => {
 	if (!videoElement) return null;
 
 	const candidates = [
@@ -43,7 +21,15 @@ export const getVideoUrlFromElement = (videoElement) => {
 		candidates.push(source.src, source.getAttribute('src'));
 	}
 
-	return pickBestVideoUrl(candidates);
+	let blob: string | null = null;
+	for (const candidate of new Set(candidates)) {
+		if (typeof candidate !== 'string') continue;
+		const value = candidate.trim();
+		const url = value.startsWith('//') ? `https:${value}` : value;
+		if (url.startsWith('blob:')) blob ??= url;
+		else if (isUsableVideoUrl(url, id)) return url;
+	}
+	return blob;
 };
 
 export const getButtonMedia = (buttonElement) => {
@@ -75,9 +61,10 @@ export const getButtonMedia = (buttonElement) => {
 		const playerId = /^xgwrapper-\d+-(\d+)$/.exec(wrapper?.id || '')?.[1];
 		// A second, unlabelled video may be a preload or a recommendation.
 		if (id && (wrapper || videos.length > 1) && id !== playerId) continue;
-		const url = getVideoUrlFromElement(video);
-		if (isUsableVideoUrl(url, id)) return { ...post, url };
-		if (url && /^blob:/i.test(url)) blobUrl ??= url;
+		const url = getVideoUrlFromElement(video, id);
+		if (!url) continue;
+		if (!url.startsWith('blob:')) return { ...post, url };
+		blobUrl ??= url;
 	}
 
 	// A MediaSource blob is a playback handle, not the underlying file.

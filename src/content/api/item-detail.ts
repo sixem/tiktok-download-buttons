@@ -1,3 +1,4 @@
+import { matchesPostId } from '@/content/extractors/media-identity';
 import { fetchMetadata } from '@/content/api/fetch-metadata';
 
 export const getItemDetailApiData = async (videoId) => {
@@ -23,8 +24,7 @@ export const getItemDetailApiData = async (videoId) => {
 	}
 	// TikTok IDs exceed JavaScript's safe integer range. Compare their string
 	// representations and never use a response for a different post.
-	const returnedId = itemStruct.id ?? itemStruct.aweme_id;
-	if (returnedId != null && String(returnedId) !== String(videoId)) {
+	if (!matchesPostId(itemStruct, videoId, true)) {
 		throw new Error('Item detail API returned a different video');
 	}
 
