@@ -48,6 +48,34 @@ describe('background download messages', () => {
 		expect(download).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		[{ state: { current: 'interrupted' }, error: { current: 'SERVER_FORBIDDEN' }, endTime: { current: 'now' } }, 'SERVER_FORBIDDEN'],
+		[{ state: { current: 'interrupted' } }, 'interrupted'],
+		[{ error: { current: 'USER_CANCELED' } }, 'USER_CANCELED']
+	])('reports an interrupted download exactly once for %j', (delta, error) => {
+		listener({ task: 'fileDownload', url: 'https://example.com/video', filename: 'clip.mp4' }, { tab: { id: 3 } }, vi.fn());
+		const changed = vi.mocked(chrome.downloads.onChanged.addListener).mock.calls[0][0];
+		changed({ id: 42, ...delta });
+		changed({ id: 42, state: { current: 'complete' } });
+		expect(chrome.tabs.sendMessage).toHaveBeenCalledExactlyOnceWith(3, {
+			task: 'downloadStatus', itemId: 42, state: 'error', error
+		}, expect.any(Function));
+		expect(chrome.downloads.onChanged.removeListener).toHaveBeenCalledWith(changed);
+	});
+
+	it('waits for explicit completion and ignores unrelated, progress and cleared error events', () => {
+		listener({ task: 'fileDownload', url: 'https://example.com/video', filename: 'clip.mp4' }, { tab: { id: 3 } }, vi.fn());
+		const changed = vi.mocked(chrome.downloads.onChanged.addListener).mock.calls[0][0];
+		changed({ id: 55, state: { current: 'complete' } });
+		changed({ id: 42, endTime: { current: 'now' } });
+		changed({ id: 42, error: { previous: 'NETWORK_FAILED' }, state: { current: 'in_progress' } });
+		expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+		changed({ id: 42, state: { current: 'complete' } });
+		expect(chrome.tabs.sendMessage).toHaveBeenCalledExactlyOnceWith(3, {
+			task: 'downloadStatus', itemId: 42, state: 'complete'
+		}, expect.any(Function));
+	});
+
 	it('opens the download folder without leaving a response channel open', () => {
 		expect(listener({ task: 'fileShow' }, {}, vi.fn())).toBe(false);
 		expect(showFolder).toHaveBeenCalledOnce();

@@ -149,18 +149,19 @@ const ensureDownloadChangeListener = () => {
 			const session = globalState.downloadSessions.get(delta.id);
 			const tabId = session && typeof session.tabId === 'number' ? session.tabId : null;
 
-			const isComplete = !!delta.endTime || (delta.state && delta.state.current === 'complete');
-			const isError = !!delta.error;
-
-			if (!isComplete && !isError) return;
+			// An end time can accompany a failure. An error delta with only a
+			// previous value is a cleared error, not a new interruption.
+			const state = delta.state?.current;
+			const error = delta.error?.current || (state === 'interrupted' ? 'interrupted' : null);
+			if (!error && state !== 'complete') return;
 
 			globalState.downloadSessions.delete(delta.id);
 
 			// Best-effort: if the tab navigated away, `sendMessage` can fail.
 			if (typeof tabId === 'number') {
-				const payload: DownloadStatusMessage = isComplete
+				const payload: DownloadStatusMessage = !error
 					? { task: 'downloadStatus', itemId: delta.id, state: 'complete' }
-					: { task: 'downloadStatus', itemId: delta.id, state: 'error', error: delta.error?.current || delta.error };
+					: { task: 'downloadStatus', itemId: delta.id, state: 'error', error };
 
 				chrome.tabs.sendMessage(tabId, payload, () => {
 					// Ignore lastError (tab not available / no content script).
