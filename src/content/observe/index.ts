@@ -37,52 +37,6 @@ const APP_BROWSER_ROOT_SELECTOR = [
 	'div.feed-item-content'
 ].join(', ');
 
-// TikTok is a very dynamic SPA. Some UI changes can happen without a clean "new node added"
-// signal (virtualized lists, delayed hydration, etc.). We keep a small "update window"
-// that re-checks pending roots for a short time after user interaction (scroll/click)
-// or DOM mutations.
-//
-// The loop is:
-// - singleton (can't stack multiple timers),
-// - self-stopping (no idle wakeups once `counter` reaches 0),
-// - restartable (any call to `TTDB.setInterval()` will ensure the loop is running).
-
-const ensureUpdateLoopRunning = () => {
-	TTDB.timers = TTDB.timers || {};
-
-	// `setInterval()` IDs are numbers in the page context.
-	// Be explicit here so `0` (unlikely, but possible in some environments) doesn't bypass the guard.
-	if (typeof TTDB.timers.updateLoop === 'number') {
-		return;
-	}
-
-	TTDB.timers.updateLoop = window.setInterval(() => {
-		if (TTDB.interval.counter > 0) {
-			updatePage();
-			TTDB.interval.counter--;
-			return;
-		}
-
-		// No more scheduled work: stop to avoid idle CPU wakeups.
-		clearInterval(TTDB.timers.updateLoop);
-		TTDB.timers.updateLoop = null;
-	}, TTDB.interval.delay);
-};
-
-const ensureSetIntervalStartsLoop = () => {
-	// Wrap once per page lifetime so repeated bootstrap does not stack wrappers.
-	if (TTDB.__ttdbSetIntervalWrapped) return;
-	TTDB.__ttdbSetIntervalWrapped = true;
-
-	const original = TTDB.setInterval;
-	if (typeof original !== 'function') return;
-
-	TTDB.setInterval = (count) => {
-		original(count);
-		ensureUpdateLoopRunning();
-	};
-};
-
 const queueRoot = (node: Node | null) => {
 	if (!node || !isParentNode(node)) return;
 
@@ -357,13 +311,7 @@ const scheduleFlush = () => {
 	setTimeout(() => runFlush(), 250);
 };
 
-export const updatePage = () => {
-	if (pendingRoots.size === 0) return;
-	scheduleFlush();
-};
-
 export const observeApp = (container) => {
-	ensureSetIntervalStartsLoop();
 	anchoredFeed?.disconnect();
 	anchoredFeed = createAnchoredFeedController(container);
 
@@ -409,7 +357,6 @@ export const observeApp = (container) => {
 		}
 
 		if (hasWork) {
-			TTDB.setInterval(15);
 			scheduleFlush();
 		}
 	});
@@ -425,7 +372,38 @@ export const observeApp = (container) => {
 	pipe('Watching for DOM changes ...');
 };
 
-export const startUpdateLoop = () => {
-	ensureSetIntervalStartsLoop();
-	ensureUpdateLoopRunning();
+// While waiting for TikTok to mount, watch for inserted roots. Once mounted,
+// only observe direct changes along its ancestor chain for root replacement.
+// Card updates are queued by the app observer and need no polling.
+export const watchApp = () => {
+	let app: Element | null = null;
+	const sync = () => {
+		if (app?.isConnected) return;
+		const next = getAppContainer();
+		if (app) {
+			TTDB.observers.main?.disconnect();
+			anchoredFeed?.disconnect();
+			anchoredFeed = null;
+			pendingRoots.clear();
+		}
+		app = next;
+		if (!app) {
+			watcher.observe(document, { childList: true, subtree: true });
+			return;
+		}
+		watcher.disconnect();
+		for (let node = app.parentNode; node; node = node.parentNode) {
+			watcher.observe(node, { childList: true });
+		}
+		observeApp(app);
+	};
+	const watcher = new MutationObserver(sync);
+	sync();
+	return () => {
+		watcher.disconnect();
+		TTDB.observers.main?.disconnect();
+		anchoredFeed?.disconnect();
+		anchoredFeed = null;
+		pendingRoots.clear();
+	};
 };

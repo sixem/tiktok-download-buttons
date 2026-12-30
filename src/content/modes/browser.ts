@@ -40,7 +40,14 @@ const resolveBrowserContentKind = (item) => {
 };
 
 const querySlotContainer = (item, selector) => {
-	return item.querySelector(selector) || document.querySelector(selector);
+	const local = item.querySelector(selector);
+	if (local) return local;
+	// Keep sibling controls in the same viewer. An underlying feed often
+	// still has its own action rail while the dialog is open.
+	const dialog = item.closest('[role="dialog"]');
+	const overlay = item.closest('div[class*="-DivBrowserModeContainer"]');
+	const panel = dialog || overlay?.parentElement || item.parentElement;
+	return panel?.querySelector(selector) || null;
 };
 
 const resolveBrowserActionSlot = (item, data) => {
@@ -101,6 +108,7 @@ const placeBrowserButton = (slot, button) => {
 const injectBrowserActionButton = (data) => {
 	const { resolveActionSlot, button, initializeButton, observeRoot } = data;
 	injectActionButton<any>({
+		owner: observeRoot,
 		resolveSlot: resolveActionSlot,
 		button,
 		init: initializeButton,
@@ -145,10 +153,11 @@ const attachBrowserSlideshowPickerLauncher = (button, item) => {
 
 const syncBrowserButtonBehavior = (button, item, data) => {
 	const kind = resolveBrowserContentKind(item);
-
+	const changed = button.getAttribute('data-ttdb-content-type') !== kind;
+	button.hidden = kind === 'none';
 	if (kind === 'slideshow') {
 		button.setAttribute('data-ttdb-content-type', 'slideshow');
-		setDownloadButtonIconVariant(button, 'list');
+		if (changed) setDownloadButtonIconVariant(button, 'list');
 		attachBrowserSlideshowPickerLauncher(button, item);
 		setBrowserButtonInteractive(button);
 		item.setAttribute('is-downloadable', 'true');
@@ -157,7 +166,7 @@ const syncBrowserButtonBehavior = (button, item, data) => {
 
 	if (kind === 'video') {
 		button.setAttribute('data-ttdb-content-type', 'video');
-		setDownloadButtonIconVariant(button, 'regular');
+		if (changed) setDownloadButtonIconVariant(button, 'regular');
 		downloadHook(button, itemData.get(item, data));
 		setBrowserButtonInteractive(button);
 		item.setAttribute('is-downloadable', 'true');
@@ -165,7 +174,8 @@ const syncBrowserButtonBehavior = (button, item, data) => {
 	}
 
 	button.setAttribute('data-ttdb-content-type', 'none');
-	item.removeAttribute('is-downloadable');
+	button.removeAttribute('video-id');
+	button.ttdbVideoData = undefined;
 	return false;
 };
 
@@ -174,21 +184,20 @@ const setupBrowserContentObserver = (button, item, data) => {
 		TTDB.observers.browserObserver.disconnect();
 	}
 
-	const callback = (mutationsList) => {
-		for (const mutation of mutationsList) {
-			if (mutation.type === 'childList') {
-				clearTimeout(TTDB.timers.browserObserver);
-				TTDB.timers.browserObserver = setTimeout(() => {
-					syncBrowserButtonBehavior(button, item, data);
-				}, 100);
-			}
-		}
-	};
-
-	TTDB.observers.browserObserver = new MutationObserver(callback);
-	TTDB.observers.browserObserver.observe(item, {
+	clearTimeout(TTDB.timers.browserObserver);
+	const observer = new MutationObserver((records) => {
+		if (records.every(record => button.contains(record.target))) return;
+		clearTimeout(TTDB.timers.browserObserver);
+		TTDB.timers.browserObserver = setTimeout(() => {
+			if (item.isConnected) syncBrowserButtonBehavior(button, item, data);
+		}, 100);
+	});
+	TTDB.observers.browserObserver = observer;
+	observer.observe(item, {
 		childList: true,
-		subtree: true
+		subtree: true,
+		attributes: true,
+		attributeFilter: ['id', 'src']
 	});
 };
 
@@ -199,10 +208,17 @@ export const createBrowserMode = () => (item, data) => {
 
 	const button = createButton.BROWSER();
 	button.ttdbItem = item;
+	// Reserve the slot even while TikTok is rendering the controls.
+	item.setAttribute('is-downloadable', 'true');
 	// TikTok can switch the viewer's post before the debounced content observer
 	// updates this reused button. Refuse a stale click instead of downloading a
 	// different post. Preserve legacy layouts where no post ID is available.
 	button.addEventListener('click', (event) => {
+		if (!item.isConnected || button.hidden) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			return;
+		}
 		if (button.getAttribute('data-ttdb-content-type') !== 'video') return;
 		const buttonId = button.getAttribute('video-id');
 		const pageId = /^\/@[^/]+\/video\/(\d+)(?:\/|$)/.exec(window.location.pathname)?.[1];

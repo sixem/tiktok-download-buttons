@@ -43,28 +43,6 @@ export const selectFirst = (container, selectors) => {
 	return container.querySelector(DOM.multiSelector(selectors));
 };
 
-export const selectNamed = (container, selectors, fallback): Record<string, Element | null> => {
-	const resolved: Record<string, Element | null> = {};
-	const fallbackRoot = isQueryable(fallback) ? fallback : null;
-
-	Object.entries(selectors).forEach(([key, selector]) => {
-		const selectorText = String(selector);
-		let found = null;
-
-		if (isQueryable(container)) {
-			found = container.querySelector(selectorText);
-		}
-
-		if (!found && fallbackRoot) {
-			found = fallbackRoot.querySelector(selectorText);
-		}
-
-		resolved[key] = found || null;
-	});
-
-	return resolved;
-};
-
 export const extractDescriptionId = (container, env = TTDB.ENV.APP) => {
 	let identifier = null;
 	let extracted = null;

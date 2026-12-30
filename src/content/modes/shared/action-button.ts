@@ -1,6 +1,6 @@
 // Shared action-button injection primitive.
 //
-// Feed and browser modes both need "keep this button injected" behavior:
+// Keep a viewer action attached across panel replacements.
 // - resolve a live slot container
 // - initialize button once
 // - place/re-place button when DOM mutates
@@ -11,6 +11,7 @@ import { isNode } from '@/content/utils';
 type AnySlot = unknown;
 
 type InjectActionButtonArgs<TSlot = AnySlot> = {
+	owner?: Element;
 	resolveSlot: () => TSlot | null;
 	button: HTMLElement;
 	init: (button: HTMLElement) => void;
@@ -40,6 +41,7 @@ const defaultObserveTarget = (slot: AnySlot): Node | null => {
 };
 
 export const injectActionButton = <TSlot = AnySlot>({
+	owner,
 	resolveSlot,
 	button,
 	init,
@@ -75,6 +77,17 @@ export const injectActionButton = <TSlot = AnySlot>({
 	const observeTarget = resolveObserveTarget(resolveSlot());
 	if (!observeTarget || !isNode(observeTarget)) return;
 
+	const releaseIfDetached = () => {
+		if (observeTarget.isConnected && (!owner || owner.isConnected)) return false;
+		observer.disconnect();
+		if (timer !== null) clearTimeout(timer);
+		if (owner) {
+			button.remove();
+			owner.removeAttribute('is-downloadable');
+		}
+		return true;
+	};
+
 	const scheduleDisconnect = () => {
 		if (timer !== null) {
 			clearTimeout(timer);
@@ -83,17 +96,12 @@ export const injectActionButton = <TSlot = AnySlot>({
 		timer = setTimeout(() => {
 			// Keep repairing controls for as long as their page is still mounted.
 			// A video viewer can remain open long after the inactivity interval.
-			if (observeTarget.isConnected) {
-				scheduleDisconnect();
-			} else {
-				observer.disconnect();
-			}
+			if (!releaseIfDetached()) scheduleDisconnect();
 		}, observerDisconnectMs) as unknown as number;
 	};
 
 	const observer = new MutationObserver(() => {
-		ensureInjected();
-		scheduleDisconnect();
+		if (!releaseIfDetached()) ensureInjected();
 	});
 
 	observer.observe(observeTarget, {

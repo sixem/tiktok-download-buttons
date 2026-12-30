@@ -7,10 +7,7 @@ export type TTDBMode = '0' | '1' | '2' | '4';
 export type TTDBEnvironment = symbol;
 
 export type TTDBTimerRegistry = {
-	appCreationWatcher?: number | null;
 	browserObserver?: number | null;
-	scrollBreak?: number | null;
-	updateLoop?: number | null;
 	[key: string]: number | null | undefined;
 };
 
@@ -36,7 +33,6 @@ export type TTDBLogger = Partial<TTDBLoggerNamespace> & {
 
 export type TTDBState = {
 	__ttdbBootstrapped?: boolean;
-	__ttdbSetIntervalWrapped?: boolean;
 	autoplayPreviewCaptureInstalled?: boolean;
 	assetPicker?: {
 		open?: (options: unknown) => void;
@@ -50,10 +46,6 @@ export type TTDBState = {
 		__NEXT: TTDBEnvironment;
 	};
 	headers: RequestInit;
-	interval: {
-		counter: number;
-		delay: number;
-	};
 	LOG?: TTDBLogger;
 	MODE: {
 		FEED: TTDBMode;
@@ -62,7 +54,6 @@ export type TTDBState = {
 		BASIC_PLAYER: TTDBMode;
 	};
 	observers: TTDBObserverRegistry;
-	setInterval: (count: number) => void;
 	stats: {
 		downloadAttemptOrder?: string[];
 		downloadAttemptsByVideo: Record<string, number>;

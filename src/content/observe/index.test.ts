@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { TTDB } from '@/content/core/state';
 import { setupExpressions } from '@/content/extractors/expressions';
-import { observeApp } from '@/content/observe';
+import { observeApp, watchApp } from '@/content/observe';
 
 const download = vi.fn();
 vi.mock('@/content/download/flow/download-hook', () => ({
@@ -14,7 +14,6 @@ vi.mock('@/content/download/flow/download-hook', () => ({
 
 afterEach(() => {
 	TTDB.observers.main?.disconnect();
-	window.clearInterval(TTDB.timers.updateLoop);
 	document.body.replaceChildren();
 	vi.restoreAllMocks();
 });
@@ -95,4 +94,23 @@ it('rejects same-turn stale clicks and repairs reused cells and replaced rails',
 	grid.querySelector('a[href]')?.setAttribute('href', '/@user/video/888');
 	app.appendChild(grid);
 	await vi.waitFor(() => expect(ids()).toEqual(['888']));
+});
+
+it('handles a delayed app mount and a full root replacement without polling', async () => {
+	vi.spyOn(console, 'info').mockImplementation(() => {});
+	const interval = vi.spyOn(window, 'setInterval');
+	setupExpressions();
+	const stop = watchApp();
+	const markup = (id: string) => `<div id="app"><div id="grid-item-container-0"><a href="/@creator/video/${id}"></a></div></div>`;
+	try {
+		document.body.innerHTML = markup('111');
+		await vi.waitFor(() => expect(document.querySelector('[video-id="111"]')).toBeTruthy());
+		const previous = document.querySelector('#app');
+		document.body.innerHTML = markup('222');
+		await vi.waitFor(() => expect(document.querySelector('[video-id="222"]')).toBeTruthy());
+		expect(previous?.isConnected).toBe(false);
+		expect(interval).not.toHaveBeenCalled();
+	} finally {
+		stop();
+	}
 });

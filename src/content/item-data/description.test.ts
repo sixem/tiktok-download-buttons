@@ -82,4 +82,11 @@ describe('caption metadata for naming', () => {
 		expect(getGridCaption(document.body, '333')).toBeNull();
 		expect(getGridCaption(document.body, '444')).toBeNull();
 	});
+
+	it('ignores a background player when the viewer has no wrapper ID', () => {
+		window.history.replaceState({}, '', '/@creator/video/222');
+		document.body.innerHTML = '<article><div id="xgwrapper-0-111"></div></article><div id="viewer"><video></video></div>';
+		const container = document.querySelector('#viewer');
+		expect(extractBrowserData({ container, env: TTDB.ENV.APP })).toMatchObject({ videoApiId: '222', user: 'creator' });
+	});
 });

@@ -1,5 +1,5 @@
 // Browser-mode extraction for single video pages.
-import { TTDB, EXPR } from '@/content/core/state';
+import { TTDB } from '@/content/core/state';
 import { pipe } from '@/content/core/logging';
 import { findVideoUrls } from '@/content/extractors/share';
 import { getTikTokPostDetails } from '@/content/download/filename';
@@ -7,8 +7,7 @@ import {
 	extractDescriptionId,
 	extractDescriptionText,
 	getTextContent,
-	getUserFromProfileLink,
-	selectNamed
+	getUserFromProfileLink
 } from './extraction-helpers';
 
 const APP_SELECTORS = {
@@ -35,53 +34,19 @@ export const extractBrowserData = (data) => {
 			videoData.user = userFromLink;
 		}
 
-		const { xgWrapper, spanUniqueId, legacyCopyLink } = selectNamed(
-			data.container,
-			{
-				xgWrapper: APP_SELECTORS.xgWrapper,
-				spanUniqueId: APP_SELECTORS.spanUniqueId,
-				legacyCopyLink: APP_SELECTORS.legacyCopyLink
-			},
-			document
-		);
-
-		if (xgWrapper) {
-			const xgId = xgWrapper.getAttribute('id').split('-').pop();
-
-			if (parseInt(xgId, 10) > 0) {
-				videoData.videoApiId = xgId;
-
-				if (!videoData.user && spanUniqueId) {
-					videoData.user = getTextContent(spanUniqueId);
-				}
-
-				pipe('[BROWSER] Extracted from `xgwrapper`:', videoData);
-			}
-		}
-
-		if (!videoData.videoApiId) {
-			const matches = EXPR.vanillaVideoUrl(window.location.href);
-
-			if (matches) {
-				const [, user, videoId] = matches;
-
-				videoData.videoApiId = videoId;
-				videoData.user = user;
-
-				pipe('[BROWSER] Extracted from window location:', videoData);
-			}
-		}
-
-		if (!videoData.videoApiId && legacyCopyLink) {
-			const matches = EXPR.vanillaVideoUrl(legacyCopyLink.textContent);
-
-			if (matches) {
-				const [, username, videoId] = matches;
-
-				videoData.user = username;
-				videoData.videoApiId = videoId;
-
-				pipe('[BROWSER] Extracted from copy link feature:', videoData);
+		const xgWrapper = data.container.querySelector(APP_SELECTORS.xgWrapper);
+		const playerId = /^xgwrapper-\d+-(\d+)$/.exec(xgWrapper?.id || '')?.[1];
+		if (playerId) {
+			videoData.videoApiId = playerId;
+			const spanUniqueId = data.container.querySelector(APP_SELECTORS.spanUniqueId);
+			if (!videoData.user && spanUniqueId) videoData.user = getTextContent(spanUniqueId);
+		} else {
+			const copyLink = data.container.querySelector(APP_SELECTORS.legacyCopyLink);
+			const post = getTikTokPostDetails(window.location.pathname) || getTikTokPostDetails(copyLink?.textContent);
+			if (post) {
+				videoData.videoApiId = post.id;
+				videoData.user = post.user;
+				videoData.pageUrl = post.pageUrl;
 			}
 		}
 

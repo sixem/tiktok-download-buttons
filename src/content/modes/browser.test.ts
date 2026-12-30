@@ -106,4 +106,23 @@ describe('video viewer action button', () => {
 		button.click();
 		expect(mocks.click).toHaveBeenCalledOnce();
 	});
+
+	it('rebinds on an ID-only change and releases the old button when the player leaves', async () => {
+		document.body.innerHTML = `
+			<div role="dialog">
+				<div id="player"><div id="xgwrapper-0-111"><video src="blob:first"></video></div></div>
+				<aside><div data-e2e="browse-copy"></div></aside>
+			</div>`;
+		const player = document.querySelector('#player') as HTMLElement;
+		createBrowserMode()(player, { env: TTDB.ENV.APP, mode: TTDB.MODE.BROWSER, container: player });
+		const button = document.querySelector('.ttdb__button_browser') as HTMLElement;
+		player.firstElementChild?.setAttribute('id', 'xgwrapper-0-222');
+		button.click();
+		expect(mocks.click).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(button.getAttribute('video-id')).toBe('222'));
+		player.remove();
+		await vi.waitFor(() => expect(button.isConnected).toBe(false));
+		button.click();
+		expect(mocks.click).not.toHaveBeenCalled();
+	});
 });

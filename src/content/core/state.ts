@@ -36,22 +36,11 @@ TTDB.stats = {
 	downloadAttemptsByVideo: {}
 };
 
-TTDB.interval = {
-	counter: 25,
-	delay: 1000
-};
-
 TTDB.MODE = {
 	FEED: '0',
 	GRID: '1',
 	BROWSER: '2',
 	BASIC_PLAYER: '4'
-};
-
-TTDB.setInterval = (count) => {
-	if (TTDB.interval.counter < count) {
-		TTDB.interval.counter = count;
-	}
 };
 
 TTDB.ENV = {
