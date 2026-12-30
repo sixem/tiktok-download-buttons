@@ -89,7 +89,8 @@ export const setupPreviewButtonInteractivity = ({
 
 	// Arm a preview-capture window when the user hovers the card. This is where TikTok
 	// typically requests the signed MP4 URL we can later download.
-	const container = button.closest('[is-downloadable]') || button.closest('article');
+	const container = button.ttdbItem?.hasAttribute('is-downloadable')
+		? button.ttdbItem : button.closest('[is-downloadable]') || button.closest('article');
 	if (!container) return false;
 	const existing = captures.get(container);
 	if (existing?.button === button && existing.videoApiId === videoApiId) return false;

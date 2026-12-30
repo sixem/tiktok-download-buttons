@@ -1,6 +1,7 @@
 import { TTDB } from '@/content/core/state';
 import { createButton, setDownloadButtonIconVariant } from '@/content/ui/buttons';
 import { itemData } from '@/content/items/data-registry';
+import { detachPreviewCapture } from '@/content/download/flow/preview-button-interactivity';
 import { downloadHook } from '@/content/download/flow/download-hook';
 import { collectSlideshowImageUrls } from '@/content/slideshow/collect-image-urls';
 import { injectActionButton } from '@/content/modes/shared/action-button';
@@ -25,18 +26,8 @@ const hasBrowserVideoElement = (item) => {
 };
 
 const resolveBrowserContentKind = (item) => {
-	const slideshowUrls = collectSlideshowImageUrls(item);
-	const hasVideoElement = hasBrowserVideoElement(item);
-
-	if (slideshowUrls.length > 0 && !hasVideoElement) {
-		return 'slideshow';
-	}
-
-	if (hasVideoElement) {
-		return 'video';
-	}
-
-	return 'none';
+	if (hasBrowserVideoElement(item)) return 'video';
+	return collectSlideshowImageUrls(item).length ? 'slideshow' : 'none';
 };
 
 const querySlotContainer = (item, selector) => {
@@ -155,28 +146,26 @@ const syncBrowserButtonBehavior = (button, item, data) => {
 	const kind = resolveBrowserContentKind(item);
 	const changed = button.getAttribute('data-ttdb-content-type') !== kind;
 	button.hidden = kind === 'none';
-	if (kind === 'slideshow') {
-		button.setAttribute('data-ttdb-content-type', 'slideshow');
-		if (changed) setDownloadButtonIconVariant(button, 'list');
-		attachBrowserSlideshowPickerLauncher(button, item);
-		setBrowserButtonInteractive(button);
-		item.setAttribute('is-downloadable', 'true');
-		return true;
+	if (kind !== 'video') {
+		// The same viewer and control can survive video → photo → video.
+		detachPreviewCapture(item);
+		button.removeAttribute('video-id');
+		button.removeAttribute('data-video-page-url');
+		button.removeAttribute('filename');
+		button.ttdbVideoData = undefined;
 	}
+	button.setAttribute('data-ttdb-content-type', kind);
+	if (kind === 'none') return false;
 
 	if (kind === 'video') {
-		button.setAttribute('data-ttdb-content-type', 'video');
 		if (changed) setDownloadButtonIconVariant(button, 'regular');
-		downloadHook(button, itemData.get(item, data));
-		setBrowserButtonInteractive(button);
-		item.setAttribute('is-downloadable', 'true');
-		return true;
+		void downloadHook(button, itemData.get(item, data));
+	} else {
+		if (changed) setDownloadButtonIconVariant(button, 'list');
+		attachBrowserSlideshowPickerLauncher(button, item);
 	}
-
-	button.setAttribute('data-ttdb-content-type', 'none');
-	button.removeAttribute('video-id');
-	button.ttdbVideoData = undefined;
-	return false;
+	setBrowserButtonInteractive(button);
+	return true;
 };
 
 const setupBrowserContentObserver = (button, item, data) => {
@@ -214,7 +203,7 @@ export const createBrowserMode = () => (item, data) => {
 	// updates this reused button. Refuse a stale click instead of downloading a
 	// different post. Preserve legacy layouts where no post ID is available.
 	button.addEventListener('click', (event) => {
-		if (!item.isConnected || button.hidden) {
+		if (!item.isConnected || button.hidden || button.getAttribute('data-ttdb-content-type') !== resolveBrowserContentKind(item)) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
 			return;
@@ -236,7 +225,6 @@ export const createBrowserMode = () => (item, data) => {
 		initializeButton: (browserButton) => {
 			syncBrowserButtonBehavior(browserButton, item, data);
 			setupBrowserContentObserver(browserButton, item, data);
-			browserButton.ttIsProcessed = true;
 		}
 	});
 

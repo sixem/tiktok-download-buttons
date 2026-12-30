@@ -114,3 +114,27 @@ it('handles a delayed app mount and a full root replacement without polling', as
 		stop();
 	}
 });
+
+it('wires standalone player controls even when the video source arrives late', async () => {
+	download.mockClear();
+	setupExpressions();
+	window.history.replaceState({}, '', '/@creator/video/123');
+	try {
+		document.body.innerHTML = `<div id="app"><div class="css-DivLeftContainer host">
+			<div class="css-DivVideoContainer player"><div class="css-DivContainer media">
+				<div class="tiktok-web-player"></div>
+			</div></div>
+		</div></div>`;
+		observeApp(document.querySelector('#app'));
+		const button = () => document.querySelector<HTMLElement>('.ttdb__button_basic-player');
+		await new Promise(resolve => setTimeout(resolve, 300));
+		expect(button()).toBeNull();
+		document.querySelector('.tiktok-web-player')?.append(document.createElement('video'));
+		await vi.waitFor(() => expect(button()?.getAttribute('video-id')).toBe('123'));
+		document.querySelector('video')?.setAttribute('src', 'blob:late');
+		button()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+		expect(download).toHaveBeenCalledExactlyOnceWith('123');
+	} finally {
+		window.history.replaceState({}, '', '/');
+	}
+});

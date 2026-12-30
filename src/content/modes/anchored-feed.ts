@@ -80,9 +80,6 @@ export const createAnchoredFeedController = (app: Element) => {
 		videoData.videoApiId = videoId;
 		const button = createButton.FEED();
 		button.classList.add('ttdb__button_feed--anchored');
-		button.setAttribute('aria-label', 'Download video');
-		button.setAttribute('role', 'button');
-		button.tabIndex = 0;
 		button.ttdbItem = article;
 		const originalUser = videoData.user;
 		const originalPageUrl = videoData.pageUrl;
@@ -117,11 +114,6 @@ export const createAnchoredFeedController = (app: Element) => {
 			// The creator metadata can finish rendering after the player itself.
 			syncAuthor();
 		}, true);
-		button.addEventListener('keydown', (event) => {
-			if (event.key !== 'Enter' && event.key !== ' ') return;
-			event.preventDefault();
-			button.click();
-		});
 		void downloadHook(button, videoData);
 		article.setAttribute(ACTIVE_VIDEO_ATTRIBUTE, videoId);
 		button.style.opacity = '1';

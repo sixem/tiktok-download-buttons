@@ -13,6 +13,7 @@ const APP_BROWSER_CONTROL_SELECTOR = '[data-e2e="browse-close"], [data-e2e="brow
 const GRID_CARD = 'div[id^="grid-item-container-"]';
 const FEED_CARD = 'article[data-e2e="recommend-list-item-container"], article[id^="one-column-item-"]';
 const CARD = [
+	'div[class*="-DivLeftContainer "] div[class*="-DivVideoContainer "] div[class*="-DivContainer "]:not([is-downloadable])',
 	FEED_CARD, GRID_CARD, EXPLORE_HERO, EXPLORE_ITEM, 'main > div#column-list-container > article',
 	'div[class*="-DivItemContainer"]:not([class*="-kdocy-"])',
 	'div.video-feed div.video-feed-item', 'div.video-feed-container div.feed-item-content'
@@ -22,7 +23,6 @@ const VIDEO_ITEM_SELECTORS = DOM.multiSelector({
 	appCard: CARD,
 	appBrowserMode: 'div[class*="-DivBrowserModeContainer"]:not([is-downloadable])',
 	appBrowserControls: APP_BROWSER_CONTROL_SELECTOR,
-	appBasicPlayer: 'div[class*="-DivLeftContainer "] div[class*="-DivVideoContainer "] div[class*="-DivContainer "]:not([is-downloadable])',
 	__nextBrowser: 'div.tt-feed div.video-card-big.browse-mode:not([is-downloadable])'
 });
 

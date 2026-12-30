@@ -15,6 +15,11 @@ a.ttdb__button_browser
     text-decoration: none !important;
 }
 
+a.ttdb__button_browser[hidden]
+{
+    display: none;
+}
+
 a.ttdb__button_browser:visited
 {
     text-decoration: none !important;

@@ -13,9 +13,6 @@ export const bindCardButton = (card: Element, button: HTMLElement, current: () =
 	bindings.set(card, { button, current });
 	card.setAttribute('is-downloadable', 'true');
 	button.ttdbItem = card;
-	button.setAttribute('role', 'button');
-	button.setAttribute('aria-label', 'Download');
-	button.tabIndex = 0;
 
 	// A click can arrive in the same task as the DOM change, before observers run.
 	button.addEventListener('click', (event) => {
@@ -23,12 +20,6 @@ export const bindCardButton = (card: Element, button: HTMLElement, current: () =
 		event.preventDefault();
 		event.stopImmediatePropagation();
 	}, true);
-	button.addEventListener('keydown', (event) => {
-		if (event.key !== 'Enter' && event.key !== ' ') return;
-		event.preventDefault();
-		event.stopPropagation();
-		if (!event.repeat) button.click();
-	});
 	button.style.opacity = '1';
 };
 
