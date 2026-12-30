@@ -1,7 +1,7 @@
 // Download click handler.
 //
 // This module owns the click-time orchestration: stop TikTok's bubbling handlers,
-// resolve the best URL, show click-time feedback, and dispatch the selected strategy.
+// resolve the best URL, show feedback, and start the browser download.
 // Button setup and hover-preview wiring live in `download-hook.ts` and
 // `preview-button-interactivity.ts`.
 
@@ -15,12 +15,7 @@ import {
 } from '@/content/utils';
 import { DOWNLOAD_HOOK } from '@/content/download/constants';
 import { DEFAULT_NAMING_TEMPLATE } from '@/content/download/filename';
-import {
-	downloadViaApi,
-	downloadViaBlob,
-	downloadViaDom,
-	downloadViaIntercept
-} from '@/content/download/strategies';
+import { startDownload } from '@/content/download/flow/download-coordinator';
 import { getGridCaption } from '@/content/item-data/grid';
 import { getFeedAuthor } from '@/content/item-data/feed';
 import { extractDescriptionText } from '@/content/item-data/extraction-helpers';
@@ -36,7 +31,7 @@ import {
 	type DownloadAttemptSource
 } from '@/content/download/flow/resolve-download-attempt';
 import { nextAttemptIdForKey } from '@/content/download/flow/attempt-counter';
-import type { ItemVideoData } from '@/types';
+import type { DownloadTag, ItemVideoData } from '@/types';
 
 const getNameTemplate = async () => {
 	const nameTemplate = await getStoredSetting('download-naming-template');
@@ -96,8 +91,8 @@ const waitForPreviewUrlFromClick = async ({
 		hideMeta: true
 	});
 
-	const waited = await waitForPreviewUrl(apiId, DOWNLOAD_HOOK.previewWaitMs);
-	SPLASH.dismiss(prepToastId);
+	const waited = await waitForPreviewUrl(apiId, DOWNLOAD_HOOK.previewWaitMs)
+		.finally(() => SPLASH.dismiss(prepToastId));
 
 	if (waited) {
 		logDownload.info(`Attempt ${attemptLabel}: preview URL captured`, {
@@ -115,38 +110,12 @@ const waitForPreviewUrlFromClick = async ({
 	return waited;
 };
 
-const dispatchDownloadStrategy = ({
-	source,
-	videoUrl,
-	filename,
-	button,
-	attemptId,
-	downloadContext
-}: {
-	source: DownloadAttemptSource;
-	videoUrl: string;
-	filename: string;
-	button: HTMLElement;
-	attemptId: number;
-	downloadContext: any;
-}) => {
-	// Make the chosen download method explicit at the call-site.
-	// This keeps the coordinator "dumb" and makes debugging a lot easier.
-	switch (source) {
-		case 'web-api':
-		case 'item-detail-api':
-			downloadViaApi(videoUrl, filename, button, attemptId, downloadContext);
-			break;
-		case 'preview-cache':
-			downloadViaIntercept(videoUrl, filename, button, attemptId, downloadContext);
-			break;
-		case 'dom-blob':
-			downloadViaBlob(videoUrl, filename, button, attemptId, downloadContext);
-			break;
-		default:
-			downloadViaDom(videoUrl, filename, button, attemptId, downloadContext);
-			break;
-	}
+const sourceTags: Record<NonNullable<DownloadAttemptSource>, DownloadTag> = {
+	'web-api': 'API',
+	'item-detail-api': 'API',
+	'preview-cache': 'INTERCEPT',
+	'dom-blob': 'BLOB',
+	dom: 'DOM'
 };
 
 // Firefox API downloads are started from the extension context, so some signed
@@ -209,8 +178,7 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 				?? (grid ? getGridCaption(card, attrs.apiId) : extractDescriptionText(card))
 				?? videoData.description;
 		}
-		const nameTemplate = await getNameTemplate();
-		const runtimeInfo = await getRuntimeInfo();
+		const [nameTemplate, runtimeInfo] = await Promise.all([getNameTemplate(), getRuntimeInfo()]);
 
 		if (domVideoUrl) {
 			logDownload.info(`Attempt ${attemptLabel}: DOM URL found`, {
@@ -327,14 +295,21 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 			pageUrl: getRefererCandidate(attrs.pageUrl || null)
 		};
 
-		dispatchDownloadStrategy({
-			source: resolution.source,
-			videoUrl: resolution.videoUrl,
+		// Keep the button busy until the browser accepts or rejects the request.
+		// Chromium may still be fetching the file after URL resolution finishes.
+		await startDownload({
+			url: resolution.videoUrl,
 			filename: resolvedFilename,
-			button,
 			attemptId,
-			downloadContext
+			context: downloadContext,
+			sourceTag: sourceTags[resolution.source ?? 'dom']
 		});
+	} catch (error) {
+		logDownload.error('Could not prepare the download', error);
+		SPLASH.message({
+			title: 'Could not start download',
+			detail: 'Try again. If the extension was updated, refresh this tab.'
+		}, { duration: 6000, state: 3, hideMeta: true });
 	} finally {
 		clearButtonLoading(button);
 	}

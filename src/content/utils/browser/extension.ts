@@ -46,21 +46,18 @@ const normalizeRuntimeInfo = (value): RuntimeInfo => {
 // Cached extension-context runtime info.
 // Content scripts can be affected by site shims (UA spoofing, etc), so we prefer asking
 // the service worker for stable browser-family booleans once per page load.
-let runtimeInfoCache: RuntimeInfo | null = null;
 let runtimeInfoPromise: Promise<RuntimeInfo> | null = null;
 
-export const getRuntimeInfo = async (): Promise<RuntimeInfo> => {
-	if (runtimeInfoCache) {
-		return runtimeInfoCache;
-	}
-
-	if (!runtimeInfoPromise) {
-		runtimeInfoPromise = sendRuntimeMessage({ task: 'runtimeInfo' })
-			.then((info) => normalizeRuntimeInfo(info));
-	}
-
-	runtimeInfoCache = await runtimeInfoPromise;
-	return runtimeInfoCache;
+export const getRuntimeInfo = (): Promise<RuntimeInfo> => {
+	// Share successful requests, but let the next click recover from a
+	// temporary failure while the extension service worker is waking up.
+	runtimeInfoPromise ??= sendRuntimeMessage({ task: 'runtimeInfo' })
+		.then(normalizeRuntimeInfo)
+		.catch((error) => {
+			runtimeInfoPromise = null;
+			throw error;
+		});
+	return runtimeInfoPromise;
 };
 
 export const storageGet = (key) => new Promise((resolve, reject) => {

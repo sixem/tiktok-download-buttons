@@ -4,23 +4,19 @@ import { describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	getStoredSetting: vi.fn(),
 	resolveDownloadAttempt: vi.fn(),
-	downloadViaDom: vi.fn()
+	startDownload: vi.fn(),
+	clear: vi.fn((button: HTMLElement) => button.classList.remove('loading'))
 }));
 
 vi.mock('@/content/utils', () => ({
-	clearButtonLoading: vi.fn(),
+	clearButtonLoading: mocks.clear,
 	isQueryable: (node) => !!node?.querySelector,
-	startButtonLoading: vi.fn(),
+	startButtonLoading: (button: HTMLElement) => button.classList.add('loading'),
 	getRuntimeInfo: vi.fn(async () => ({ isChromium: true })),
 	getStoredSetting: mocks.getStoredSetting,
 	hashString: vi.fn()
 }));
-vi.mock('@/content/download/strategies', () => ({
-	downloadViaApi: vi.fn(),
-	downloadViaBlob: vi.fn(),
-	downloadViaDom: mocks.downloadViaDom,
-	downloadViaIntercept: vi.fn()
-}));
+vi.mock('@/content/download/flow/download-coordinator', () => ({ startDownload: mocks.startDownload }));
 vi.mock('@/content/download/state/preview-url-cache', () => ({
 	armPreviewCapture: vi.fn(),
 	getCachedPreviewUrl: vi.fn(() => null),
@@ -30,7 +26,7 @@ vi.mock('@/content/download/flow/resolve-download-attempt', () => ({
 	resolveDownloadAttempt: mocks.resolveDownloadAttempt
 }));
 
-import { TTDB } from '@/content/core/state';
+import { TTDB, SPLASH } from '@/content/core/state';
 import { createDownloadClickHandler } from '@/content/download/flow/download-click-handler';
 
 describe('download click handling', () => {
@@ -61,7 +57,7 @@ describe('download click handling', () => {
 			needsPreviewWait: false,
 			blockedReason: null
 		}));
-		mocks.downloadViaDom.mockReset();
+		mocks.startDownload.mockReset();
 		TTDB.LOG = { ns: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) } as any;
 
 		const article = document.createElement('article');
@@ -88,7 +84,10 @@ describe('download click handling', () => {
 			attrs: expect.objectContaining({ apiId: '111', pageUrl: firstPage }),
 			candidates: expect.objectContaining({ domVideoUrl: 'https://cdn.example.com/first.mp4' })
 		}));
-		expect(mocks.downloadViaDom).toHaveBeenCalledWith('https://cdn.example.com/first.mp4', 'first.mp4', button, expect.any(Number), expect.any(Object));
+		expect(mocks.startDownload).toHaveBeenCalledWith(expect.objectContaining({
+			url: 'https://cdn.example.com/first.mp4', filename: 'first.mp4', sourceTag: 'DOM',
+			context: expect.objectContaining({ videoId: '111', pageUrl: firstPage })
+		}));
 		expect(button.getAttribute('data-video-page-url')).toBe(secondPage);
 	});
 
@@ -115,5 +114,31 @@ describe('download click handling', () => {
 			nameTemplate: '{uploader} - {desc}',
 			videoData: expect.objectContaining({ user: 'creator', description: 'Late caption' })
 		}));
+	});
+
+	it('blocks repeated clicks until the browser responds and recovers from a failed start', async () => {
+		const button = document.createElement('a');
+		const click = createDownloadClickHandler(button, { id: '123', url: null, user: 'creator' });
+		TTDB.LOG = { ns: () => ({ info: vi.fn(), error: vi.fn() }) } as any;
+		SPLASH.message = vi.fn();
+		mocks.getStoredSetting.mockResolvedValue(null);
+		mocks.resolveDownloadAttempt.mockResolvedValue({
+			videoUrl: 'blob:video', source: 'dom-blob', filename: 'creator.mp4'
+		});
+		mocks.startDownload.mockReset();
+		mocks.clear.mockClear();
+		let rejectRequest: (error: Error) => void = () => {};
+		mocks.startDownload.mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+		const pending = click(new MouseEvent('click'));
+		await vi.waitFor(() => expect(mocks.startDownload).toHaveBeenCalledOnce());
+		await click(new MouseEvent('click'));
+		expect(mocks.startDownload).toHaveBeenCalledOnce();
+		expect(mocks.clear).not.toHaveBeenCalled();
+		rejectRequest(new Error('Extension reloaded'));
+		await pending;
+		expect(mocks.clear).toHaveBeenCalledOnce();
+		expect(SPLASH.message).toHaveBeenCalledOnce();
+		await click(new MouseEvent('click'));
+		expect(mocks.startDownload).toHaveBeenCalledTimes(2);
 	});
 });

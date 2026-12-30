@@ -6,7 +6,6 @@
 
 import { TTDB, UTIL } from '@/content/core/state';
 import {
-	clearButtonLoading,
 	getRuntimeInfo,
 	getStoredSetting,
 	hashString
@@ -35,7 +34,6 @@ export type DownloadContext = {
 type CoordinatorArgs = {
 	url: string;
 	filename: string;
-	buttonElement?: HTMLElement | null;
 	attemptId?: string | number | null;
 	context?: DownloadContext | null;
 	sourceTag: DownloadTag;
@@ -130,7 +128,6 @@ const ensureCoordinatorDownloadStatusListener = () => {
 export const startDownload = async ({
 	url,
 	filename,
-	buttonElement = null,
 	attemptId = null,
 	context = null,
 	sourceTag
@@ -142,7 +139,7 @@ export const startDownload = async ({
 		videoKey,
 		attemptId
 	});
-	const runtimeInfo = await getRuntimeInfo();
+	const [runtimeInfo, subFolder] = await Promise.all([getRuntimeInfo(), resolveSubFolder()]);
 	const isBlobUrl = typeof url === 'string' && url.startsWith('blob:');
 
 	const normalizedFilename = UTIL.sanitizeFilename(filename);
@@ -166,35 +163,16 @@ export const startDownload = async ({
 
 	toastPresenter.showDownloading();
 
-	try {
-		const subFolder = await resolveSubFolder();
-
-		if (runtimeInfo.isChromium) {
-			await executeChromiumDownload({
-				url,
-				filename: normalizedFilename,
-				subFolder,
-				toastId,
-				sourceTag,
-				attemptLabel,
-				toastPresenter,
-				logDownload
-			});
-			return;
-		}
-
-		await executeFirefoxDownload({
-			url,
-			filename: normalizedFilename,
-			subFolder,
-			pageUrl: context?.pageUrl || null,
-			toastId,
-			sourceTag,
-			attemptLabel,
-			toastPresenter,
-			logDownload
-		});
-	} finally {
-		clearButtonLoading(buttonElement);
-	}
+	const request = {
+		url,
+		filename: normalizedFilename,
+		subFolder,
+		toastId,
+		sourceTag,
+		attemptLabel,
+		toastPresenter,
+		logDownload
+	};
+	if (runtimeInfo.isChromium) return executeChromiumDownload(request);
+	return executeFirefoxDownload({ ...request, pageUrl: context?.pageUrl || null });
 };
