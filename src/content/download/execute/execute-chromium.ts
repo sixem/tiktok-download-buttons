@@ -49,8 +49,7 @@ export const executeChromiumDownload = async ({
 			const probeResponse = await fetch(url, TTDB.headers);
 			if (!UTIL.validateVideoRequest(probeResponse) || !probeResponse.body) {
 				logDownload.warn(
-					`Attempt ${attemptLabel}: probe failed (${probeResponse.headers.get('Content-Type') || ''} - ${probeResponse.status})`,
-					probeResponse
+					`Attempt ${attemptLabel}: probe failed (${probeResponse.headers.get('Content-Type') || ''} - ${probeResponse.status})`
 				);
 				logDownload.warn(`Attempt ${attemptLabel}: download blocked (no tab fallback)`);
 				toastPresenter.showBlockedNoTabFallback();

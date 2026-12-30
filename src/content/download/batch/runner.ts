@@ -104,15 +104,13 @@ const startSingleImageDownload = async (args: {
 
 		batch.failed += 1;
 		logDownload.warn('image download failed to start', {
-			filename,
-			url: asset.url,
+			index,
 			response
 		});
 	} catch (error) {
 		batch.failed += 1;
 		logDownload.warn('image download request error', {
-			filename,
-			url: asset.url,
+			index,
 			error
 		});
 	}

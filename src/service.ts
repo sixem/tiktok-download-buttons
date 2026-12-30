@@ -203,10 +203,7 @@ const fileDownload = async (args: ServiceTaskArgs<FileDownloadMessage>) => {
 		const rt = ((globalThis as any).browser ?? (globalThis as any).chrome ?? chrome)?.runtime as any;
 		const isFirefox = typeof rt?.getBrowserInfo === 'function';
 		if (isFirefox && typeof url === 'string' && url.startsWith('blob:')) {
-			console.warn('[TTDB]', 'Download blocked (blob URL)', {
-				filename: buildDownloadPath(filename, subFolder),
-				url
-			});
+			console.warn('[TTDB]', 'Download blocked (blob URL)');
 			const response: FileDownloadResponse = {
 				success: false,
 				error: 'Cannot download blob URLs from the background script.'
@@ -214,10 +211,6 @@ const fileDownload = async (args: ServiceTaskArgs<FileDownloadMessage>) => {
 			args.sendResponse(response);
 			return;
 		}
-
-		console.log('[TTDB]', 'Attempting download', {
-			filename: buildDownloadPath(filename, subFolder), url: url
-		});
 
 		// Clear stale watched IDs before starting another download. If that leaves no
 		// TTDB sessions, the global Chromium/Brave listener is removed.
@@ -244,21 +237,14 @@ const fileDownload = async (args: ServiceTaskArgs<FileDownloadMessage>) => {
 		}, (itemId) => {
 			const lastError = chrome.runtime?.lastError;
 			if (lastError) {
-				console.warn('[TTDB]', 'Download failed to start', {
-					filename: buildDownloadPath(filename, subFolder),
-					url,
-					error: lastError.message || String(lastError)
-				});
+				console.warn('[TTDB]', 'Download failed to start');
 				const response: FileDownloadResponse = { success: false, error: lastError.message || String(lastError) };
 				args.sendResponse(response);
 				return;
 			}
 
 			if (typeof itemId !== 'number') {
-				console.warn('[TTDB]', 'Download failed to start (no itemId)', {
-					filename: buildDownloadPath(filename, subFolder),
-					url
-				});
+				console.warn('[TTDB]', 'Download failed to start (no itemId)');
 				const response: FileDownloadResponse = { success: false, error: 'Download did not start (no itemId).' };
 				args.sendResponse(response);
 				return;

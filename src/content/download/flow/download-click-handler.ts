@@ -239,10 +239,7 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 		}
 
 		if (resolution.blockedReason === 'firefox-blob') {
-			logDownload.warn(`Attempt ${attemptLabel}: blob URL blocked on Firefox`, {
-				videoKey: attemptKey,
-				url: domVideoUrl
-			});
+			logDownload.warn(`Attempt ${attemptLabel}: blob URL blocked on Firefox`);
 			SPLASH.message({
 				title: 'Download blocked on Firefox',
 				detail: 'This video only exposed a blob URL. Hover the card to load a preview, then try again.'
@@ -255,11 +252,7 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 		}
 
 		if (!resolution.videoUrl) {
-			logDownload.warn(`Attempt ${attemptLabel}: no video URL resolved`, {
-				videoKey: attemptKey,
-				filename: resolution.filename,
-				videoId: attrs.apiId
-			});
+			logDownload.warn(`Attempt ${attemptLabel}: no video URL resolved`);
 			SPLASH.message({
 				title: 'No downloadable video URL',
 				detail: 'Try again, or try another post.'
@@ -273,10 +266,7 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 
 		const resolvedFilename = resolution.filename || attrs.filename;
 		if (!resolvedFilename) {
-			logDownload.warn(`Attempt ${attemptLabel}: missing filename after resolution`, {
-				videoKey: attemptKey,
-				videoId: attrs.apiId
-			});
+			logDownload.warn(`Attempt ${attemptLabel}: missing filename after resolution`);
 			return;
 		}
 

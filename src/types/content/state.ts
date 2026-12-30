@@ -39,6 +39,7 @@ export type TTDBState = {
 	};
 	debug?: {
 		previewCache?: boolean;
+		verbose?: boolean;
 	};
 	DEFAULT_ENV: TTDBEnvironment;
 	ENV: {
