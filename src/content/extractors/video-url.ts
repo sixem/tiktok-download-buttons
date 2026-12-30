@@ -1,3 +1,4 @@
+import { isUsableVideoUrl } from '@/content/extractors/media-identity';
 import { getFirefoxPost } from '@/content/extractors/firefox-post-url';
 
 // Prefer direct HTTP(s) sources over blob URLs when possible.
@@ -67,9 +68,10 @@ export const getButtonMedia = (buttonElement) => {
 	for (const video of videos) {
 		const wrapper = video.closest?.('[id^="xgwrapper-"]');
 		const playerId = /^xgwrapper-\d+-(\d+)$/.exec(wrapper?.id || '')?.[1];
-		if (id && playerId && id !== playerId) continue;
+		// A second, unlabelled video may be a preload or a recommendation.
+		if (id && (wrapper || videos.length > 1) && id !== playerId) continue;
 		const url = getVideoUrlFromElement(video);
-		if (url && /^https?:/i.test(url)) return { ...post, url };
+		if (isUsableVideoUrl(url, id)) return { ...post, url };
 		if (url && /^blob:/i.test(url)) blobUrl ??= url;
 	}
 

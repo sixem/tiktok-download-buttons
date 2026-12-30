@@ -9,6 +9,7 @@
 // Instead, we observe the network URLs TikTok requests for previews (often on hover),
 // then associate those URLs with a video-id during a short "capture window".
 
+import { readMediaIdentity } from '@/content/extractors/media-identity';
 import { TTDB } from '@/content/core/state';
 import { PREVIEW_CACHE } from '@/content/download/constants';
 
@@ -23,7 +24,7 @@ type CaptureWindow = {
 
 type CachedPreviewUrl = {
 	url: string;
-	capturedAtMs: number;
+	matchedId: boolean;
 	expiresAtMs: number;
 	expireParamMs?: number;
 	initiatorType?: string;
@@ -75,24 +76,6 @@ const pruneCache = (nowMs: number) => {
 	}
 };
 
-const parseExpireParamMs = (rawUrl: string) => {
-	if (!rawUrl) return null;
-
-	// TikTok signed CDN URLs frequently include `expire=<unix seconds>`.
-	try {
-		const url = new URL(rawUrl);
-		const expire = url.searchParams.get('expire');
-		if (!expire) return null;
-
-		const seconds = Number(expire);
-		if (!Number.isFinite(seconds) || seconds <= 0) return null;
-
-		return seconds * 1000;
-	} catch (_) {
-		return null;
-	}
-};
-
 // Some resources carry a post ID. For untagged requests we can only use a
 // single unambiguous forward capture window, never an earlier post's preload.
 const previewResource = (rawUrl: string) => {
@@ -102,11 +85,7 @@ const previewResource = (rawUrl: string) => {
 		if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
 		if (!/(^|\.)(tiktok|tiktokcdn(?:-eu|-us)?|tiktokv|ibytedtos)\.(com|eu)$/i.test(url.hostname)) return null;
 		if (/playback|\.m3u8/i.test(url.pathname)) return null;
-		const ids = ['item_id', 'itemId', 'aweme_id'].flatMap(key => url.searchParams.getAll(key));
-		if (ids.some(value => value !== ids[0])) return null;
-		const expires = parseExpireParamMs(rawUrl);
-		if (url.searchParams.has('expire') && (!expires || expires <= Date.now() + PREVIEW_CACHE.expirySafetyBufferMs)) return null;
-		return { id: ids[0] || null };
+		return readMediaIdentity(url);
 	} catch {
 		return null;
 	}
@@ -140,11 +119,14 @@ const evictIfNeeded = () => {
 	}
 };
 
-const shouldReplaceEntry = (existing: CachedPreviewUrl | null, incomingExpireMs: number | null) => {
+const shouldReplaceEntry = (existing: CachedPreviewUrl | null, incomingExpireMs: number | null, matchedId: boolean) => {
 	if (!existing) return true;
 
 	const nowMs = Date.now();
 	if (existing.expiresAtMs <= nowMs) return true;
+
+	// Explicit post identity takes precedence over timing or URL lifetime.
+	if (existing.matchedId !== matchedId) return matchedId;
 
 	// Prefer the URL that stays valid longer when we can measure it.
 	if (incomingExpireMs && existing.expireParamMs) {
@@ -156,18 +138,21 @@ const shouldReplaceEntry = (existing: CachedPreviewUrl | null, incomingExpireMs:
 	return false;
 };
 
-const storePreviewUrl = (videoId: string, url: string, initiatorType?: string) => {
+type PreviewResource = NonNullable<ReturnType<typeof previewResource>>;
+
+const storePreviewUrl = (videoId: string, url: string, resource: PreviewResource, initiatorType?: string) => {
 	const nowMs = Date.now();
 	pruneCache(nowMs);
 
-	const expireParamMs = parseExpireParamMs(url);
+	const { expireMs: expireParamMs } = resource;
+	const matchedId = resource.id === videoId;
 	const computedExpiryMs = expireParamMs
 		? Math.max(nowMs, expireParamMs - PREVIEW_CACHE.expirySafetyBufferMs)
 		: nowMs + PREVIEW_CACHE.cacheTtlMs;
 
 	const id = String(videoId);
 	const existing = previewUrlCache.get(id) || null;
-	if (!shouldReplaceEntry(existing, expireParamMs)) {
+	if (!shouldReplaceEntry(existing, expireParamMs, matchedId)) {
 		// Still touch the LRU order since we observed this video again.
 		if (existing) {
 			touchLru(id, existing);
@@ -178,7 +163,7 @@ const storePreviewUrl = (videoId: string, url: string, initiatorType?: string) =
 	const entry: CachedPreviewUrl = {
 		url,
 		initiatorType,
-		capturedAtMs: nowMs,
+		matchedId,
 		expiresAtMs: computedExpiryMs,
 		...(expireParamMs ? { expireParamMs } : {})
 	};
@@ -207,27 +192,12 @@ const findMatchingWindow = (start: number, id: string | null) => {
 	return match;
 };
 
-const recentVideoUrlEvents: Array<{ perfMs: number; url: string; initiatorType?: string }> = [];
-
 const onResourceEntry = (entry: PerformanceEntry) => {
-	const asResource: any = entry as any;
-	const url = typeof asResource?.name === 'string' ? asResource.name : '';
-	const resource = previewResource(url);
+	const resource = previewResource(entry.name);
 	if (!resource) return;
-
-	const startTime = typeof asResource?.startTime === 'number' ? asResource.startTime : performance.now();
-	const initiatorType = typeof asResource?.initiatorType === 'string' ? asResource.initiatorType : undefined;
-
 	pruneCaptureWindows(performance.now());
-	const win = findMatchingWindow(startTime, resource.id);
-	if (!win) return;
-
-	recentVideoUrlEvents.push({ perfMs: performance.now(), url, initiatorType });
-	if (recentVideoUrlEvents.length > 12) {
-		recentVideoUrlEvents.splice(0, recentVideoUrlEvents.length - 12);
-	}
-
-	storePreviewUrl(win.videoId, url, initiatorType);
+	const win = findMatchingWindow(entry.startTime, resource.id);
+	if (win) storePreviewUrl(win.videoId, entry.name, resource, (entry as PerformanceResourceTiming).initiatorType);
 };
 
 const ensureObserver = () => {
@@ -314,17 +284,18 @@ export const seedPreviewUrlFromLookback = (
 	ensureObserver();
 
 	const entries = performance.getEntriesByType('resource') || [];
-	let best: PerformanceResourceTiming | null = null;
+	let best: { entry: PerformanceResourceTiming; resource: PreviewResource } | null = null;
 	for (let i = entries.length - 1; i >= Math.max(0, entries.length - 250); i--) {
 		const entry = entries[i] as PerformanceResourceTiming;
 		const ageMs = referencePerfMs - entry.responseEnd;
 		if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > lookbackMs) continue;
-		if (best && entry.responseEnd <= best.responseEnd) continue;
-		if (previewResource(entry.name)?.id === videoId) best = entry;
+		if (best && entry.responseEnd <= best.entry.responseEnd) continue;
+		const resource = previewResource(entry.name);
+		if (resource?.id === videoId) best = { entry, resource };
 	}
 	if (!best) return null;
-	storePreviewUrl(videoId, best.name, best.initiatorType);
-	return best.name;
+	storePreviewUrl(videoId, best.entry.name, best.resource, best.entry.initiatorType);
+	return getCachedPreviewUrl(videoId);
 };
 
 export const waitForPreviewUrl = (videoId: string, timeoutMs: number) => {
@@ -359,10 +330,7 @@ export const waitForPreviewUrl = (videoId: string, timeoutMs: number) => {
 				}
 			}
 
-			logDebug('wait-timeout', {
-				videoId: id,
-				recentVideoUrls: recentVideoUrlEvents.slice(-6)
-			});
+			logDebug('wait-timeout', { videoId: id });
 			resolve(null);
 		}, Math.max(0, timeoutMs || 0));
 	});

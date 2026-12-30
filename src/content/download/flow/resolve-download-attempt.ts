@@ -8,7 +8,8 @@
 
 import { getWebApiData } from '@/content/api/web-detail';
 import { getItemDetailApiData } from '@/content/api/item-detail';
-import { isBlobUrl, isHttpUrl } from '@/content/utils';
+import { isUsableVideoUrl } from '@/content/extractors/media-identity';
+import { isBlobUrl } from '@/content/utils';
 import { getFileNameTemplate } from '@/content/download/filename';
 
 export type DownloadAttemptSource =
@@ -52,7 +53,7 @@ export type ResolveDownloadAttemptResult = {
 	blockedReason: 'firefox-blob' | null;
 };
 
-const getWebVideoUrl = (webData: any) => {
+const getWebVideoUrl = (webData: any, apiId: string | null) => {
 	const video = webData?.video ? webData.video : null;
 	if (!video) return null;
 
@@ -67,8 +68,9 @@ const getWebVideoUrl = (webData: any) => {
 		const values = typeof candidate === 'string' ? [candidate]
 			: Array.isArray(candidate) ? candidate
 			: candidate?.urlList || candidate?.url_list || [];
+		if (!Array.isArray(values)) continue;
 		for (const value of values) {
-			if (typeof value === 'string' && isHttpUrl(value)) return value;
+			if (isUsableVideoUrl(value, apiId)) return value;
 		}
 	}
 
@@ -112,7 +114,7 @@ const resolveApiSource = async ({
 			}
 		});
 		if (webData && typeof webData === 'object') metadata = webData;
-		const webVideoUrl = getWebVideoUrl(webData);
+		const webVideoUrl = getWebVideoUrl(webData, apiId);
 		if (webVideoUrl) {
 			return {
 				videoUrl: webVideoUrl,
@@ -127,7 +129,7 @@ const resolveApiSource = async ({
 		try {
 			const itemDetailData = await getItemDetailApiData(apiId);
 			metadata = mergeMetadata(metadata, itemDetailData);
-			const itemDetailUrl = getWebVideoUrl(itemDetailData);
+			const itemDetailUrl = getWebVideoUrl(itemDetailData, apiId);
 			if (itemDetailUrl) {
 				return { videoUrl: itemDetailUrl, source: 'item-detail-api', apiData: metadata };
 			}
@@ -184,7 +186,7 @@ export const resolveDownloadAttempt = async ({
 
 	const domUrl = candidates.domVideoUrl || null;
 	const domIsBlob = isBlobUrl(domUrl);
-	const domIsHttp = isHttpUrl(domUrl);
+	const domIsHttp = isUsableVideoUrl(domUrl, attrs.apiId);
 
 	let videoUrl: string | null = null;
 	let source: DownloadAttemptSource = null;
@@ -199,17 +201,17 @@ export const resolveDownloadAttempt = async ({
 		source = 'dom';
 	}
 
-	if (!videoUrl && candidates.previewCachedUrl) {
+	if (!videoUrl && isUsableVideoUrl(candidates.previewCachedUrl, attrs.apiId)) {
 		videoUrl = candidates.previewCachedUrl;
 		source = 'preview-cache';
 	}
 
 	// Preview wait is a caller-managed UX step. The pipeline only signals whether it should run.
-	if (!videoUrl && attrs.apiId && !candidates.previewCachedUrl && !candidates.previewWaitAttempted) {
+	if (!videoUrl && attrs.apiId && !candidates.previewWaitAttempted) {
 		needsPreviewWait = true;
 	}
 
-	if (!videoUrl && candidates.previewWaitedUrl) {
+	if (!videoUrl && isUsableVideoUrl(candidates.previewWaitedUrl, attrs.apiId)) {
 		videoUrl = candidates.previewWaitedUrl;
 		source = 'preview-cache';
 	}

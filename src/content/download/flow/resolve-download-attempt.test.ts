@@ -117,8 +117,12 @@ describe('resolveDownloadAttempt', () => {
 		expect(result.filename).toBe('creator - A caption.mp4');
 	});
 
-	it('skips malformed API URL candidates and uses a later valid URL', async () => {
-		mocks.getWebApiDataMock.mockResolvedValue({ video: { playAddr: ['', 'https://cdn.example.com/valid.mp4'] } });
+	it('skips malformed, expired and mismatched API URLs and uses a later valid URL', async () => {
+		mocks.getWebApiDataMock.mockResolvedValue({ video: {
+			playAddr: { urlList: { broken: true } },
+			downloadAddr: ['', 'https://', 'https://cdn.example.com/clip.mp4?expire=1',
+				'https://cdn.example.com/clip.mp4?item_id=456', 'https://cdn.example.com/valid.mp4']
+		} });
 		const result = await resolveDownloadAttempt({
 			videoData: {}, attrs: { filename: 'video.mp4', apiId: '123', url: null, pageUrl: null },
 			env: { chromium: true }, nameTemplate: false,

@@ -39,4 +39,14 @@ it('drops untagged requests when hover windows overlap and uses exact IDs when p
 	emit(`${base}?itemId=444`);
 	expect(cache.getCachedPreviewUrl('444')).toBe(`${base}?itemId=444`);
 	expect(cache.getCachedPreviewUrl('555')).toBeNull();
+
+	// An older association by timing must yield to an exact post ID,
+	// even if the untagged link has a later expiry.
+	vi.spyOn(performance, 'now').mockReturnValue(10000);
+	cache.armPreviewCapture('666', 'hover');
+	emit(`${base}?expire=4102444800`);
+	expect(cache.getCachedPreviewUrl('666')).toBe(`${base}?expire=4102444800`);
+	emit(`${base}?itemId=666`);
+	emit(`${base}?expire=4102444801`);
+	expect(cache.getCachedPreviewUrl('666')).toBe(`${base}?itemId=666`);
 });

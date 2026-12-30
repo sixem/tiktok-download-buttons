@@ -34,7 +34,19 @@ describe('Firefox post media', () => {
 		expect(getFirefoxPost(card, id)).toEqual({ url: null });
 	});
 
+	it('prefers the matching player over an unlabelled preload', () => {
+		const card = document.createElement('article');
+		card.innerHTML = `<video src="https://example.com/preload.mp4"></video>
+			<div id="xgwrapper-1-${id}"><video src="https://example.com/selected.mp4"></video></div>`;
+		const button = document.createElement('a');
+		button.ttdbItem = card;
+		button.setAttribute('video-id', id);
+		expect(getButtonMedia(button).url).toBe('https://example.com/selected.mp4');
+	});
+
 	it.each([
+		`${signed}&item_id=222`, `${signed}&itemId=${id}&aweme_id=222`,
+		`${signed}&expire=100`, 'https://v.tiktokv.com/movie.mp4?expire=Infinity',
 		'https://fake-tiktok.com/sample.mp4', 'https://tiktok.com.example.com/movie.mp4',
 		'https://user@tiktok.com/video.mp4', 'http://v.tiktokcdn.com/video.mp4',
 		'https://www.tiktok.com/login', 'https://v.tiktokv.com/movie.mp4?expire=1234',
