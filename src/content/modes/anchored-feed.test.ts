@@ -195,6 +195,14 @@ describe('wide feed buttons', () => {
 		expect(required(host, '.ttdb__button_feed--anchored').getAttribute('video-id')).toBe('111');
 	});
 
+	it('recognizes the shared action rail without descriptive CSS classes', () => {
+		host.innerHTML = '<section class="css-hash"><div data-e2e="like-icon"></div><div data-e2e="share-icon"></div></section>';
+		deliverMutations();
+		flushFrame();
+		const button = required(host, 'section .ttdb__button_feed--anchored');
+		expect(button.getAttribute('video-id')).toBe('111');
+	});
+
 	it('keeps the ordinary per-article feed button working without a wide player', () => {
 		app.innerHTML = `<article id="regular"><div mode="0"><div id="xgwrapper-0-333" class="xgplayer-container"><video></video></div><section class="css-SectionActionBarContainer"></section></div></article>`;
 		deliverMutations();

@@ -4,7 +4,7 @@ import { itemData } from '@/content/items/data-registry';
 import { downloadHook } from '@/content/download/flow/download-hook';
 import { findVideoUrls } from '@/content/extractors/share';
 import { collectSlideshowImageUrls } from '@/content/slideshow/collect-image-urls';
-import { injectActionButton } from '@/content/modes/shared/action-button';
+import { bindCardButton } from '@/content/modes/shared/card-binding';
 import { attachSlideshowLauncher } from '@/content/modes/shared/slideshow-launcher';
 
 const FEED_MEDIA_PREVIEW_SELECTORS = {
@@ -12,54 +12,29 @@ const FEED_MEDIA_PREVIEW_SELECTORS = {
 	__next: 'div[class*="video-card"] > span[class$="mask"]'
 };
 
-const FEED_ACTION_BAR_SELECTORS = {
-	app: 'section[class*="-SectionActionBarContainer"]',
-	__next: 'div[class*="-action-bar"].vertical'
-};
+export const findFeedActionBar = (root: Element) => {
+	const legacy = root.querySelector('section[class*="-SectionActionBarContainer"]');
+	if (legacy) return legacy;
 
-const injectFeedActionButton = (data) => {
-	const { resolveActionBar, button, initializeButton } = data;
-	injectActionButton<any>({
-		resolveSlot: resolveActionBar,
-		button,
-		init: initializeButton,
-		place: (actionBar, nextButton) => {
-			actionBar.prepend(nextButton);
-		},
-		resolveObserveTarget: (actionBar) => {
-			return actionBar?.parentNode ? actionBar.parentNode : null;
-		},
-		isButtonAlreadyPresent: (actionBar, nextButton) => {
-			return !!actionBar.querySelector(`a.${[...nextButton.classList].join('.')}`);
-		}
-	});
+	// TikTok also ships hashed classes. Match the controls inside this post,
+	// never a surrounding section or the media player itself.
+	const rail = root.querySelector('[data-e2e="like-icon"]')?.closest('section');
+	if (!rail || !root.contains(rail) || rail.matches('[data-e2e="feed-video"]')) return null;
+	return rail.querySelector('[data-e2e="share-icon"], [data-e2e="comment-icon"]') ? rail : null;
 };
 
 const getFeedActionBar = (item, data) => {
-	return item.querySelector(data.env === TTDB.ENV.APP ?
-		FEED_ACTION_BAR_SELECTORS.app :
-		FEED_ACTION_BAR_SELECTORS.__next
-	);
+	return data.env === TTDB.ENV.APP
+		? findFeedActionBar(item)
+		: item.querySelector('div[class*="-action-bar"].vertical');
 };
 
 export const extractFeedVideoId = (element) => {
-	// Prefer the canonical link-based ID when available.
-	const shareData = findVideoUrls(element);
-	if (shareData) {
-		return shareData.videoId;
-	}
-
-	const xgWrapper = element.querySelector('div.xgplayer-container, div[id^="xgwrapper-"]');
-
-	if (!xgWrapper?.hasAttribute('id')) {
-		return false;
-	}
-
-	const wrapperId = xgWrapper.getAttribute('id');
-	const match = /xgwrapper-\d+-([0-9]+)/.exec(wrapperId);
-	const videoId = match ? match[1] : wrapperId.split('-').pop();
-
-	return videoId || false;
+	const shareData = findVideoUrls(element) || null;
+	const player = element.querySelector('div[id^="xgwrapper-"]');
+	const playerId = /^xgwrapper-\d+-(\d+)$/.exec(player?.id || '')?.[1];
+	if (shareData && playerId && shareData.videoId !== playerId) return false;
+	return playerId || shareData?.videoId || false;
 };
 
 const attachFeedSlideshowPickerLauncher = (button, item) => {
@@ -80,58 +55,25 @@ export const createFeedMode = () => (item, data) => {
 		FEED_MEDIA_PREVIEW_SELECTORS.__next
 	);
 
-	if (mediaPreview) {
-		if (!getFeedActionBar(item, data)) {
-			return;
-		}
+	if (!mediaPreview) return false;
+	const rail = getFeedActionBar(item, data);
+	if (!rail) return false;
+	const id = extractFeedVideoId(item);
+	if (!id && !collectSlideshowImageUrls(item).length) return false;
 
+	const button = createButton.FEED();
+	rail.prepend(button);
+	bindCardButton(item, button, () =>
+		button.parentElement === rail && getFeedActionBar(item, data) === rail
+		&& extractFeedVideoId(item) === id
+		&& (!!id || collectSlideshowImageUrls(item).length > 0));
+	if (id) {
 		const videoData = itemData.get(item, data);
-		const button = createButton.FEED();
-		button.ttdbItem = item;
-
-		if (!button.ttIsProcessed) {
-			const feedVideoId = extractFeedVideoId(item);
-			if (feedVideoId) {
-				videoData.id = feedVideoId;
-				videoData.videoApiId = feedVideoId;
-				injectFeedActionButton({
-					resolveActionBar: () => {
-						return getFeedActionBar(item, data);
-					},
-					button,
-					initializeButton: (feedButton) => {
-						feedButton.setAttribute('video-id', videoData.id);
-						setDownloadButtonIconVariant(feedButton, 'regular');
-						downloadHook(feedButton, videoData);
-						feedButton.ttIsProcessed = true;
-					}
-				});
-
-				item.setAttribute('is-downloadable', 'true');
-				return true;
-			}
-
-			const slideshowUrls = collectSlideshowImageUrls(item);
-			if (slideshowUrls.length > 0) {
-				injectFeedActionButton({
-					resolveActionBar: () => {
-						return getFeedActionBar(item, data);
-					},
-					button,
-					initializeButton: (feedButton) => {
-						attachFeedSlideshowPickerLauncher(feedButton, item);
-						feedButton.ttIsProcessed = true;
-					}
-				});
-
-				item.setAttribute('is-downloadable', 'true');
-				return true;
-			}
-		}
-
-		return true;
+		videoData.id = id;
+		videoData.videoApiId = id;
+		void downloadHook(button, videoData);
+	} else {
+		attachFeedSlideshowPickerLauncher(button, item);
 	}
-
-	return false;
+	return true;
 };
-

@@ -15,11 +15,6 @@ declare global {
 		hasListener?: boolean;
 		ttdbPreviewReadyPromise?: Promise<unknown> | null;
 	}
-
-	interface Element {
-		ttdbAwaitVideoDataTimerId?: number | null;
-		ttdbPreviewCaptureArmed?: boolean;
-	}
 }
 
 export {};

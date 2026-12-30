@@ -98,7 +98,7 @@ export const createButton = {
 	},
 	GRID: () => {
 		return DOM.createButton({
-			content: false,
+			content: ['appendChild', createDownloadIcon('regular', 'ttdb__button_grid-icon')],
 			class: 'ttdb__button_grid'
 		});
 	}
