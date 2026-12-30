@@ -1,3 +1,4 @@
+import { EXPLORE_HERO, getExplorePost } from '@/content/item-data/explore';
 import { isUsableVideoUrl } from '@/content/extractors/media-identity';
 import { getFirefoxPost } from '@/content/extractors/firefox-post-url';
 
@@ -63,7 +64,11 @@ export const getButtonMedia = (buttonElement) => {
 
 	const videos = container.querySelectorAll('video');
 	const id = buttonElement.getAttribute?.('video-id') || null;
+	const hero = container.matches?.(EXPLORE_HERO) ? getExplorePost(container, true) : null;
+	if (hero && hero.videoApiId !== id) return { url: null };
+	if (hero?.url) return hero;
 	const post = getFirefoxPost(container, id);
+	if (hero?.description && !post.description) post.description = hero.description;
 	let blobUrl = null;
 	for (const video of videos) {
 		const wrapper = video.closest?.('[id^="xgwrapper-"]');

@@ -4,6 +4,7 @@
 // card. For those, we temporarily let pointer events pass through the TTDB button
 // so TikTok's own preview hover behavior can run first.
 
+import { EXPLORE_HERO, EXPLORE_ITEM } from '@/content/item-data/explore';
 import { DOM } from '@/content/core/dom';
 import { DOWNLOAD_HOOK } from '@/content/download/constants';
 import {
@@ -97,6 +98,7 @@ export const setupPreviewButtonInteractivity = ({
 	// Newer grid-like cards (e.g. "You may like") do not have `[mode]` and frequently
 	// rely on hover previews to expose a usable signed MP4 URL.
 	const isNoModeCard = isGridButton && !container.matches('[id^="grid-item-container-"]')
+		&& !container.matches(EXPLORE_HERO) && !container.matches(EXPLORE_ITEM)
 		&& !container.querySelector('[mode]');
 	const ensureInteractive = () => {
 		ensurePreviewButtonInteractiveWhenReady({

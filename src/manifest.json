@@ -29,6 +29,14 @@
 			"https://tiktok.com/*",
 			"https://www.tiktok.com/*"
 		],
+		"js": ["explore.js"],
+		"world": "MAIN",
+		"run_at": "document_start"
+	}, {
+		"matches": [
+			"https://tiktok.com/*",
+			"https://www.tiktok.com/*"
+		],
 		"js": ["main.js"],
 		"css": ["main.css"],
 		"run_at": "document_idle"

@@ -2,6 +2,7 @@
 import { TTDB } from '@/content/core/state';
 import { DOM } from '@/content/core/dom';
 import { pipe } from '@/content/core/logging';
+import { EXPLORE_HERO, EXPLORE_ITEM } from '@/content/item-data/explore';
 import { itemSetup } from '@/content/items/setup-registry';
 import { isElement, isParentNode } from '@/content/utils';
 import { invalidateStaleCard } from '@/content/modes/shared/card-binding';
@@ -12,7 +13,7 @@ const APP_BROWSER_CONTROL_SELECTOR = '[data-e2e="browse-close"], [data-e2e="brow
 const GRID_CARD = 'div[id^="grid-item-container-"]';
 const FEED_CARD = 'article[data-e2e="recommend-list-item-container"], article[id^="one-column-item-"]';
 const CARD = [
-	FEED_CARD, GRID_CARD, 'main > div#column-list-container > article',
+	FEED_CARD, GRID_CARD, EXPLORE_HERO, EXPLORE_ITEM, 'main > div#column-list-container > article',
 	'div[class*="-DivItemContainer"]:not([class*="-kdocy-"])',
 	'div.video-feed div.video-feed-item', 'div.video-feed-container div.feed-item-content'
 ].join(', ');
@@ -134,7 +135,7 @@ const detectItemMode = (item: Element) => {
 
 	const modeElement = item.querySelector('div[mode]');
 
-	if (item.matches(GRID_CARD)) {
+	if (item.matches(GRID_CARD) || item.matches(EXPLORE_HERO) || item.matches(EXPLORE_ITEM)) {
 		return { mode: TTDB.MODE.GRID, env: TTDB.ENV.APP };
 	}
 	if (!modeElement && item.matches(FEED_CARD) && item.querySelector('[data-e2e="feed-video"]')) {
@@ -204,8 +205,10 @@ const normalizeObservedItem = (item: Element) => {
 	// Reattached virtual cards may have changed identity off-tree.
 	if (item.hasAttribute('is-downloadable') && !invalidateStaleCard(item)) return null;
 
-	// Older grid cards can also match the legacy class selector inside this wrapper.
-	const gridCard = item.closest(GRID_CARD);
+	const hero = item.closest(EXPLORE_HERO);
+	if (hero) return hero.hasAttribute('is-downloadable') ? null : hero;
+	// A wrapped Explore item and its grid cell share a single button.
+	const gridCard = item.closest(GRID_CARD) || item.closest(EXPLORE_ITEM);
 	if (gridCard) {
 		if (gridCard.hasAttribute('is-downloadable') || !hasGridVideoLink(gridCard)) return null;
 		return gridCard;
@@ -365,7 +368,7 @@ export const observeApp = (container) => {
 		childList: true,
 		subtree: true,
 		attributes: true,
-		attributeFilter: ['class', 'mode', 'data-e2e', 'id', 'href']
+		attributeFilter: ['class', 'mode', 'data-e2e', 'data-hero-cover', 'id', 'href']
 	});
 
 	queueInitialScan(container);

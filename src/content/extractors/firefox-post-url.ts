@@ -1,4 +1,4 @@
-import { readMediaIdentity } from '@/content/extractors/media-identity';
+import { getSignedVideoUrl } from '@/content/extractors/media-identity';
 
 // Firefox exposes page objects through Xray wrappers. Read only own data
 // properties from the clicked card. Never call page functions or copy objects
@@ -8,25 +8,10 @@ const field = (object: unknown, key: string): unknown => {
 	return Object.getOwnPropertyDescriptor(object, key)?.value;
 };
 
-const mediaUrl = (value: unknown, id: string) => {
-	if (typeof value !== 'string') return null;
-	try {
-		const url = new URL(value);
-		if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
-		if (!/(^|\.)(tiktok|tiktokcdn|tiktokv)\.com$/i.test(url.hostname)) return null;
-		if (url.searchParams.get('mime_type') !== 'video_mp4' && !/\.mp4$/i.test(url.pathname)) return null;
-		const media = readMediaIdentity(url);
-		if (!media || (media.id && media.id !== id)) return null;
-		return url.href;
-	} catch {
-		return null;
-	}
-};
-
 const readVideo = (video: unknown, id: string) => {
 	const videoId = field(video, 'id');
 	if (videoId != null && videoId !== id) return null;
-	return mediaUrl(field(video, 'playAddr'), id) || mediaUrl(field(video, 'downloadAddr'), id);
+	return getSignedVideoUrl(field(video, 'playAddr'), id) || getSignedVideoUrl(field(video, 'downloadAddr'), id);
 };
 
 type LocalPost = {

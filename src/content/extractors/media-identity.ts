@@ -26,3 +26,18 @@ export const isUsableVideoUrl = (value: unknown, id: string | null): value is st
 		return false;
 	}
 };
+
+export const getSignedVideoUrl = (value: unknown, id: string) => {
+	if (typeof value !== 'string') return null;
+	try {
+		const url = new URL(value);
+		if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+		if (!/(^|\.)(tiktok|tiktokcdn|tiktokv)\.com$/i.test(url.hostname)) return null;
+		if (url.searchParams.get('mime_type') !== 'video_mp4' && !/\.mp4$/i.test(url.pathname)) return null;
+		const media = readMediaIdentity(url);
+		if (!media || (media.id && media.id !== id)) return null;
+		return url.href;
+	} catch {
+		return null;
+	}
+};

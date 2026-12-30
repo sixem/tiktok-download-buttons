@@ -51,3 +51,16 @@ a.ttdb__button_grid:where(:hover)
     color: #00ff80 !important;
     text-decoration: none !important;
 }
+
+// Explore lays out the featured cover and its caption as grid siblings.
+[data-e2e^="explore-hero-card-"][is-downloadable]
+{
+    position: relative;
+}
+
+[data-e2e^="explore-hero-card-"] > a.ttdb__button_grid
+{
+    top: 8px;
+    right: 8px;
+    z-index: 3;
+}
