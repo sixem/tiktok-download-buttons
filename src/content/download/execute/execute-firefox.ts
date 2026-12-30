@@ -58,7 +58,7 @@ export const executeFirefoxDownload = async ({
 				filename,
 				sourceTag,
 				originalUrl: url,
-				hasRetried: false
+				retry: { method: 'in-page' }
 			}
 		});
 

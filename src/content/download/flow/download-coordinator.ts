@@ -3,7 +3,6 @@
 // This module is intentionally small:
 // - dispatcher for browser runtime branches
 // - shared setup/teardown (toast ID, listener wiring, button state)
-// - immediate blob: URL short-circuit
 
 import { TTDB, UTIL } from '@/content/core/state';
 import {
@@ -12,7 +11,6 @@ import {
 	getStoredSetting,
 	hashString
 } from '@/content/utils';
-import { attemptBlobAnchorDownload } from '@/content/download/execute/blob-anchor';
 import { executeChromiumDownload } from '@/content/download/execute/execute-chromium';
 import { executeFirefoxDownload } from '@/content/download/execute/execute-firefox';
 import {
@@ -59,7 +57,7 @@ const resolveSubFolder = async () => {
 	if (!(typeof value === 'string' || value instanceof String)) {
 		return '';
 	}
-	return String(value);
+	return String(value).trim();
 };
 
 const ensureCoordinatorDownloadStatusListener = () => {
@@ -70,6 +68,24 @@ const ensureCoordinatorDownloadStatusListener = () => {
 				filename: String(session.filename),
 				sourceTag: session.sourceTag || null
 			});
+
+			// A page anchor cannot request a relative path. Retry Chromium
+			// through the downloads API with the folder captured at click time.
+			if (session.retry?.method === 'chromium') {
+				retryPresenter.showRetryingInPageFetch();
+				void executeChromiumDownload({
+					url: session.originalUrl,
+					filename: session.filename,
+					subFolder: session.retry.subFolder,
+					toastId: session.toastId,
+					sourceTag: session.sourceTag,
+					attemptLabel: 'retry',
+					isRetry: true,
+					toastPresenter: retryPresenter,
+					logDownload: TTDB.LOG.ns('download')
+				});
+				return;
+			}
 
 			const chainedTag = formatChainedDownloadTag(session.sourceTag || null, 'BLOB');
 			void executeInPageFetchBlobFallback({
@@ -129,10 +145,7 @@ export const startDownload = async ({
 	const runtimeInfo = await getRuntimeInfo();
 	const isBlobUrl = typeof url === 'string' && url.startsWith('blob:');
 
-	let normalizedFilename = UTIL.sanitizeFilename(filename);
-	if (normalizedFilename.length > 250) {
-		normalizedFilename = UTIL.truncateString(normalizedFilename, 250);
-	}
+	const normalizedFilename = UTIL.sanitizeFilename(filename);
 
 	const toastPresenter = createDownloadToastPresenter({
 		toastId,
@@ -155,16 +168,6 @@ export const startDownload = async ({
 
 	try {
 		const subFolder = await resolveSubFolder();
-
-		if (isBlobUrl) {
-			const started = attemptBlobAnchorDownload(url, normalizedFilename || 'video.mp4');
-			logDownload.info(`Attempt ${attemptLabel}: blob anchor ${started ? 'triggered' : 'failed'}`);
-			toastPresenter.showInPageFetchResult({
-				started,
-				tag: sourceTag
-			});
-			return;
-		}
 
 		if (runtimeInfo.isChromium) {
 			await executeChromiumDownload({

@@ -14,9 +14,9 @@ export type PendingDownloadSession = {
 	startedAtMs: number;
 	toastId: string;
 	filename: string;
-	sourceTag: DownloadTag | string | null;
+	sourceTag: DownloadTag;
 	originalUrl: string;
-	hasRetried: boolean;
+	retry: { method: 'chromium'; subFolder: string } | { method: 'in-page' } | null;
 	revokeTimerId: number | null;
 };
 
@@ -170,8 +170,7 @@ export const ensureDownloadStatusListener = (handlers: DownloadStatusHandlers = 
 
 		clearSessionResources(session);
 
-		if (isError && shouldRetryWithInPageFetch(error) && session.originalUrl && !session.hasRetried) {
-			session.hasRetried = true;
+		if (isError && shouldRetryWithInPageFetch(error) && session.originalUrl && session.retry) {
 			pendingDownloadSessions.delete(itemId);
 			prunePendingDownloadSessions('downloadStatus:retry');
 
