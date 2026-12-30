@@ -93,43 +93,23 @@ const parseExpireParamMs = (rawUrl: string) => {
 	}
 };
 
-const isLikelyVideoResourceUrl = (rawUrl: string) => {
-	if (!rawUrl) return false;
-
-	let url: URL | null = null;
+// Some resources carry a post ID. For untagged requests we can only use a
+// single unambiguous forward capture window, never an earlier post's preload.
+const previewResource = (rawUrl: string) => {
+	if (!rawUrl || !/video_mp4|mime_type=video|bytevc|hev1|hvc1|\.mp4/i.test(rawUrl)) return null;
 	try {
-		url = new URL(rawUrl);
-	} catch (_) {
-		// If URL parsing fails, we still can do a small string-based check.
+		const url = new URL(rawUrl);
+		if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+		if (!/(^|\.)(tiktok|tiktokcdn(?:-eu|-us)?|tiktokv|ibytedtos)\.(com|eu)$/i.test(url.hostname)) return null;
+		if (/playback|\.m3u8/i.test(url.pathname)) return null;
+		const ids = ['item_id', 'itemId', 'aweme_id'].flatMap(key => url.searchParams.getAll(key));
+		if (ids.some(value => value !== ids[0])) return null;
+		const expires = parseExpireParamMs(rawUrl);
+		if (url.searchParams.has('expire') && (!expires || expires <= Date.now() + PREVIEW_CACHE.expirySafetyBufferMs)) return null;
+		return { id: ids[0] || null };
+	} catch {
+		return null;
 	}
-
-	const lower = rawUrl.toLowerCase();
-
-	// Ignore known "demo" / login playback media that isn't the hovered post.
-	if (lower.includes('playback') && lower.endsWith('.mp4')) return false;
-	if (lower.includes('ttwstatic.com')) return false;
-
-	// Require clear video markers. The TikTok CDN URLs we care about usually include these.
-	const looksVideo =
-		lower.includes('mime_type=video')
-		|| lower.includes('video_mp4')
-		|| lower.includes('bytevc')
-		|| lower.includes('hev1')
-		|| lower.includes('hvc1')
-		|| lower.includes('.mp4')
-		|| lower.includes('.m3u8');
-
-	if (!looksVideo) return false;
-
-	// Be conservative about hostnames. If URL parsing failed, fall back to a string check.
-	const host = url?.hostname?.toLowerCase?.() || '';
-	const hostLooksValid = host
-		? /(tiktokcdn|tiktokv|ibytedtos|tiktok\.com)/i.test(host)
-		: /(tiktokcdn|tiktokv|ibytedtos|tiktok\.com)/i.test(lower);
-
-	if (!hostLooksValid) return false;
-
-	return /^https?:/i.test(rawUrl);
 };
 
 const resolveWaiters = (videoId: string, url: string) => {
@@ -216,15 +196,15 @@ const storePreviewUrl = (videoId: string, url: string, initiatorType?: string) =
 	resolveWaiters(id, url);
 };
 
-const findMatchingWindow = (entryStartPerfMs: number) => {
-	// Match to the most recent window that includes this entry.
-	for (let i = captureWindows.length - 1; i >= 0; i -= 1) {
-		const win = captureWindows[i];
-		if (entryStartPerfMs >= win.armedAtPerfMs && entryStartPerfMs <= win.expiresAtPerfMs) {
-			return win;
-		}
+const findMatchingWindow = (start: number, id: string | null) => {
+	let match: CaptureWindow | null = null;
+	for (const win of captureWindows) {
+		if (start < win.armedAtPerfMs || start > win.expiresAtPerfMs) continue;
+		if (id && id !== win.videoId) continue;
+		if (match && match.videoId !== win.videoId) return null;
+		match = win;
 	}
-	return null;
+	return match;
 };
 
 const recentVideoUrlEvents: Array<{ perfMs: number; url: string; initiatorType?: string }> = [];
@@ -232,13 +212,14 @@ const recentVideoUrlEvents: Array<{ perfMs: number; url: string; initiatorType?:
 const onResourceEntry = (entry: PerformanceEntry) => {
 	const asResource: any = entry as any;
 	const url = typeof asResource?.name === 'string' ? asResource.name : '';
-	if (!isLikelyVideoResourceUrl(url)) return;
+	const resource = previewResource(url);
+	if (!resource) return;
 
 	const startTime = typeof asResource?.startTime === 'number' ? asResource.startTime : performance.now();
 	const initiatorType = typeof asResource?.initiatorType === 'string' ? asResource.initiatorType : undefined;
 
 	pruneCaptureWindows(performance.now());
-	const win = findMatchingWindow(startTime);
+	const win = findMatchingWindow(startTime, resource.id);
 	if (!win) return;
 
 	recentVideoUrlEvents.push({ perfMs: performance.now(), url, initiatorType });
@@ -333,42 +314,17 @@ export const seedPreviewUrlFromLookback = (
 	ensureObserver();
 
 	const entries = performance.getEntriesByType('resource') || [];
-	const candidates: Array<{ url: string; initiatorType?: string; responseEnd: number }> = [];
-
-	for (let i = entries.length - 1; i >= 0; i -= 1) {
-		const entry: any = entries[i] as any;
-		const url = typeof entry?.name === 'string' ? entry.name : '';
-		if (!isLikelyVideoResourceUrl(url)) continue;
-
-		const responseEnd = typeof entry?.responseEnd === 'number' ? entry.responseEnd : 0;
-		const ageMs = referencePerfMs - responseEnd;
+	let best: PerformanceResourceTiming | null = null;
+	for (let i = entries.length - 1; i >= Math.max(0, entries.length - 250); i--) {
+		const entry = entries[i] as PerformanceResourceTiming;
+		const ageMs = referencePerfMs - entry.responseEnd;
 		if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > lookbackMs) continue;
-
-		candidates.push({
-			url,
-			responseEnd,
-			initiatorType: typeof entry?.initiatorType === 'string' ? entry.initiatorType : undefined
-		});
-
-		// Don't scan an unbounded number of entries; the most recent ones are the only plausible matches.
-		if (candidates.length >= 60) break;
+		if (best && entry.responseEnd <= best.responseEnd) continue;
+		if (previewResource(entry.name)?.id === videoId) best = entry;
 	}
-
-	if (!candidates.length) return null;
-
-	// Pick the most recent candidate. This is the safest choice because the lookback is used
-	// in response to an event that just occurred (e.g. play).
-	candidates.sort((a, b) => b.responseEnd - a.responseEnd);
-	const best = candidates[0];
-
-	storePreviewUrl(String(videoId), best.url, best.initiatorType);
-	logDebug('seeded-from-lookback', {
-		videoId: String(videoId),
-		lookbackMs,
-		initiatorType: best.initiatorType
-	});
-
-	return best.url;
+	if (!best) return null;
+	storePreviewUrl(videoId, best.name, best.initiatorType);
+	return best.name;
 };
 
 export const waitForPreviewUrl = (videoId: string, timeoutMs: number) => {
@@ -388,12 +344,16 @@ export const waitForPreviewUrl = (videoId: string, timeoutMs: number) => {
 			pendingWaiters.set(id, waiters);
 		}
 
-		waiters.add(resolve);
+		const onReady = (url: string) => {
+			clearTimeout(timer);
+			resolve(url);
+		};
+		waiters.add(onReady);
 
-		setTimeout(() => {
+		const timer = setTimeout(() => {
 			const activeWaiters = pendingWaiters.get(id);
 			if (activeWaiters) {
-				activeWaiters.delete(resolve);
+				activeWaiters.delete(onReady);
 				if (!activeWaiters.size) {
 					pendingWaiters.delete(id);
 				}

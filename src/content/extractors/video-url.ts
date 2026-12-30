@@ -1,3 +1,5 @@
+import { getFirefoxPost } from '@/content/extractors/firefox-post-url';
+
 // Prefer direct HTTP(s) sources over blob URLs when possible.
 // Blob sources are often MediaSource-backed streams and are not reliably downloadable.
 const pickBestVideoUrl = (candidates) => {
@@ -42,8 +44,8 @@ export const getVideoUrlFromElement = (videoElement) => {
 	return pickBestVideoUrl(candidates);
 };
 
-export const getVideoUrlFromButtonContext = (buttonElement) => {
-	if (!buttonElement) return null;
+export const getButtonMedia = (buttonElement) => {
+	if (!buttonElement) return { url: null };
 
 	const isArticleScopedButton = buttonElement.classList.contains('ttdb__button_feed')
 		|| buttonElement.classList.contains('ttdb__button_browser');
@@ -55,16 +57,23 @@ export const getVideoUrlFromButtonContext = (buttonElement) => {
 		|| (isArticleScopedButton ? buttonElement.closest('article') : null);
 
 	if (!container || typeof container.querySelectorAll !== 'function') {
-		return null;
+		return { url: null };
 	}
 
-	// Some layouts can contain more than one <video> inside the same owned item root.
-	// Stay local and return the first usable URL from that container only.
 	const videos = container.querySelectorAll('video');
+	const id = buttonElement.getAttribute?.('video-id') || null;
+	const post = getFirefoxPost(container, id);
+	let blobUrl = null;
 	for (const video of videos) {
+		const wrapper = video.closest?.('[id^="xgwrapper-"]');
+		const playerId = /^xgwrapper-\d+-(\d+)$/.exec(wrapper?.id || '')?.[1];
+		if (id && playerId && id !== playerId) continue;
 		const url = getVideoUrlFromElement(video);
-		if (url) return url;
+		if (url && /^https?:/i.test(url)) return { ...post, url };
+		if (url && /^blob:/i.test(url)) blobUrl ??= url;
 	}
 
-	return null;
+	// A MediaSource blob is a playback handle, not the underlying file.
+	// Snapshot the matching signed URL before async settings or API requests.
+	return { ...post, url: post.url || blobUrl };
 };

@@ -21,7 +21,7 @@ import {
 	downloadViaDom,
 	downloadViaIntercept
 } from '@/content/download/strategies';
-import { getVideoUrlFromButtonContext } from '@/content/extractors/video-url';
+import { getButtonMedia } from '@/content/extractors/video-url';
 import {
 	armPreviewCapture,
 	getCachedPreviewUrl,
@@ -193,7 +193,7 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 	try {
 		// The viewer can replace its video while settings or browser info load.
 		// Capture the clicked post's media before yielding to the event loop.
-		const domVideoUrl = getVideoUrlFromButtonContext(button);
+		const domVideoUrl = getButtonMedia(button).url;
 		const nameTemplate = await getNameTemplate();
 		const runtimeInfo = await getRuntimeInfo();
 
