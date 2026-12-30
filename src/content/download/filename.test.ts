@@ -73,4 +73,17 @@ describe('getFileNameTemplate', () => {
 		const data = { user: 'creator', pageUrl: 'https://example.com/@other/video/123' };
 		expect(getFileNameTemplate(data, {}, '{uploader} - {id}')).toBe('creator.mp4');
 	});
+
+	it('preserves creator and post ID after a long multibyte caption', () => {
+		const data = { videoApiId: '7234567890123456789', description: '한😀'.repeat(100) };
+		const name = getFileNameTemplate(data, { author: 'creator' }, '{desc} - {uploader} - {id}');
+		expect(name).toMatch(/^한😀.* - creator - 7234567890123456789\.mp4$/);
+		expect(new TextEncoder().encode(name || '').length).toBeLessThanOrEqual(240);
+		expect(name).not.toContain('\uFFFD');
+	});
+
+	it('uses the selected post and keeps caption words separate across line breaks', () => {
+		const data = { videoApiId: '123', pageUrl: '/@other/video/456', user: 'creator', description: 'A\nnew: clip?' };
+		expect(getFileNameTemplate(data, {}, '{uploader} - {desc}')).toBe('creator - A new clip.mp4');
+	});
 });

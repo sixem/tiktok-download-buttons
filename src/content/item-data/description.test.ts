@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TTDB } from '@/content/core/state';
 import { getFileNameTemplate } from '@/content/download/filename';
+import { getGridCaption } from '@/content/item-data/grid';
 import { extractBrowserData } from '@/content/item-data/browser';
 import { extractFeedData } from '@/content/item-data/feed';
 
@@ -65,5 +66,20 @@ describe('caption metadata for naming', () => {
 		document.body.innerHTML = '<div data-e2e="video-desc">Other caption</div><article></article>';
 		const article = document.querySelector('article') as HTMLElement;
 		expect(extractFeedData({ container: article, env: TTDB.ENV.APP }).description).toBeUndefined();
+	});
+
+	it('uses the creator avatar instead of a mentioned username', () => {
+		document.body.innerHTML = '<article><div data-e2e="video-desc"><a href="/@guest">@guest</a></div><a data-e2e="video-author-avatar" href="/@creator"></a></article>';
+		const container = document.querySelector('article');
+		expect(extractFeedData({ container, env: TTDB.ENV.APP }).user).toBe('creator');
+	});
+
+	it('uses only the selected cover caption and strips appended music credits', () => {
+		document.body.innerHTML = `<a href="/@other/video/111"><img alt="Other video"></a>
+			<a href="/@creator/video/222"><img alt="Made with love #tag created by Creator with original sound"></a>
+			<a href="/@creator/video/333"><img alt="created by Creator with music"></a>`;
+		expect(getGridCaption(document.body, '222')).toBe('Made with love #tag');
+		expect(getGridCaption(document.body, '333')).toBeNull();
+		expect(getGridCaption(document.body, '444')).toBeNull();
 	});
 });

@@ -37,12 +37,12 @@ describe('setupStringUtils', () => {
 		const filename = UTIL.sanitizeFilename(`clip.mp4 ${'a'.repeat(260)}.mp4`);
 		expect(filename.startsWith('clip.mp4 ')).toBe(true);
 		expect(filename.endsWith('.mp4')).toBe(true);
-		expect(filename.length).toBeLessThanOrEqual(250);
+		expect(filename.length).toBeLessThanOrEqual(240);
 	});
 
 	it('limits multibyte names by UTF-8 bytes without splitting characters', () => {
 		const filename = UTIL.sanitizeFilename(`${'한😀'.repeat(100)}.mp4`);
-		expect(new TextEncoder().encode(filename).length).toBeLessThanOrEqual(250);
+		expect(new TextEncoder().encode(filename).length).toBeLessThanOrEqual(240);
 		expect(filename.endsWith('.mp4')).toBe(true);
 		expect(filename).not.toContain('\uFFFD');
 	});
@@ -50,6 +50,6 @@ describe('setupStringUtils', () => {
 	it('keeps long names within the current mp4 length limit', () => {
 		const filename = UTIL.sanitizeFilename(`${'a'.repeat(400)}.mp4`);
 		expect(filename.endsWith('.mp4')).toBe(true);
-		expect(filename).toHaveLength(250);
+		expect(filename).toHaveLength(240);
 	});
 });

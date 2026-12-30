@@ -262,4 +262,20 @@ describe('resolveDownloadAttempt', () => {
 		expect(mocks.getFileNameTemplateMock).toHaveBeenCalled();
 		expect(result.filename).toBe('templated-name.mp4');
 	});
+
+	it('retains creator and caption when the retry supplies only a media URL', async () => {
+		mocks.getWebApiDataMock.mockResolvedValue({ author: { uniqueId: '' }, desc: null });
+		mocks.getItemDetailApiDataMock.mockResolvedValue({
+			video: { playAddr: 'https://cdn.example.com/item.mp4' }, desc: '  '
+		});
+		await resolveDownloadAttempt({
+			previousMetadata: { author: 'creator', desc: 'Original caption' },
+			videoData: {}, attrs: { filename: '123.mp4', apiId: '123', url: null, pageUrl: null },
+			env: { chromium: false }, nameTemplate: '{uploader} - {desc}',
+			candidates: { domVideoUrl: null, previewCachedUrl: null, previewWaitedUrl: null, previewWaitAttempted: true }
+		});
+		expect(mocks.getFileNameTemplateMock).toHaveBeenCalledWith({}, expect.objectContaining({
+			author: { uniqueId: 'creator' }, desc: 'Original caption'
+		}), '{uploader} - {desc}');
+	});
 });

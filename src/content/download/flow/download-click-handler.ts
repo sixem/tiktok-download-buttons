@@ -21,6 +21,9 @@ import {
 	downloadViaDom,
 	downloadViaIntercept
 } from '@/content/download/strategies';
+import { getGridCaption } from '@/content/item-data/grid';
+import { getFeedAuthor } from '@/content/item-data/feed';
+import { extractDescriptionText } from '@/content/item-data/extraction-helpers';
 import { getButtonMedia } from '@/content/extractors/video-url';
 import {
 	armPreviewCapture,
@@ -157,7 +160,7 @@ const getRefererCandidate = (pageUrl: string | null) => {
 	return /^https?:/i.test(currentUrl) ? currentUrl : null;
 };
 
-export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemVideoData) => async (e: MouseEvent) => {
+export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemVideoData) => async (e: MouseEvent) => {
 	// Browser mode can reuse a single button across mode switches.
 	// If this button is currently acting as slideshow launcher, let that handler run.
 	if (button.getAttribute('data-ttdb-content-type') === 'slideshow') {
@@ -177,6 +180,8 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 
 	startButtonLoading(button);
 
+	// The viewer can reuse both the element and its data while settings load.
+	const videoData = { ...boundData };
 	const attrs = readButtonDownloadAttrs(button, videoData);
 	const logDownload = TTDB.LOG.ns('download');
 	const attemptKey = String(attrs.apiId || videoData.videoApiId || videoData.id || attrs.url || 'unknown');
@@ -191,9 +196,19 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 	});
 
 	try {
-		// The viewer can replace its video while settings or browser info load.
-		// Capture the clicked post's media before yielding to the event loop.
-		const domVideoUrl = getButtonMedia(button).url;
+		// Capture late-rendered credits and media together before the first await.
+		const media = getButtonMedia(button);
+		const domVideoUrl = media.url;
+		const card = button.ttdbItem;
+		if (card && attrs.apiId) {
+			const grid = button.classList.contains('ttdb__button_grid');
+			const feed = button.classList.contains('ttdb__button_feed');
+			const author = feed ? getFeedAuthor(card) : null;
+			videoData.user = media.user || author || videoData.user;
+			videoData.description = media.description
+				?? (grid ? getGridCaption(card, attrs.apiId) : extractDescriptionText(card))
+				?? videoData.description;
+		}
 		const nameTemplate = await getNameTemplate();
 		const runtimeInfo = await getRuntimeInfo();
 
@@ -239,6 +254,7 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 			});
 
 			resolution = await resolveDownloadAttempt({
+				previousMetadata: resolution.apiData,
 				videoData,
 				attrs,
 				env: {

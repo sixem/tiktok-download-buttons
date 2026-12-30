@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/content/utils', () => ({
 	clearButtonLoading: vi.fn(),
+	isQueryable: (node) => !!node?.querySelector,
 	startButtonLoading: vi.fn(),
 	getRuntimeInfo: vi.fn(async () => ({ isChromium: true })),
 	getStoredSetting: mocks.getStoredSetting,
@@ -89,5 +90,30 @@ describe('download click handling', () => {
 		}));
 		expect(mocks.downloadViaDom).toHaveBeenCalledWith('https://cdn.example.com/first.mp4', 'first.mp4', button, expect.any(Number), expect.any(Object));
 		expect(button.getAttribute('data-video-page-url')).toBe(secondPage);
+	});
+
+	it('captures late grid credits before a recycled card can change them', async () => {
+		mocks.getStoredSetting.mockResolvedValue('{uploader} - {desc}');
+		mocks.resolveDownloadAttempt.mockResolvedValue({
+			videoUrl: 'https://cdn.example.com/clip.mp4', filename: 'creator - Late caption.mp4',
+			source: 'dom', needsPreviewWait: false, blockedReason: null
+		});
+		TTDB.LOG = { ns: () => ({ info: vi.fn(), warn: vi.fn() }) } as any;
+		const card = document.createElement('div');
+		const button = document.createElement('a');
+		button.className = 'ttdb__button_grid';
+		button.ttdbItem = card;
+		button.setAttribute('video-id', '123');
+		const data = { user: 'creator', id: '123', url: null, videoApiId: '123' };
+		const click = createDownloadClickHandler(button, data);
+		card.innerHTML = '<a href="/@creator/video/123"><img alt="Late caption created by Creator with music"></a>';
+		const pending = click(new MouseEvent('click'));
+		card.innerHTML = '<a href="/@other/video/456"><img alt="Wrong caption"></a>';
+		data.user = 'other';
+		await pending;
+		expect(mocks.resolveDownloadAttempt).toHaveBeenLastCalledWith(expect.objectContaining({
+			nameTemplate: '{uploader} - {desc}',
+			videoData: expect.objectContaining({ user: 'creator', description: 'Late caption' })
+		}));
 	});
 });

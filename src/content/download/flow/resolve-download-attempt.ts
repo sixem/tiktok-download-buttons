@@ -75,6 +75,21 @@ const getWebVideoUrl = (webData: any) => {
 	return null;
 };
 
+// A media retry may return a URL without the metadata from the first response.
+// Preserve populated fields, including author handles returned as plain strings.
+const mergeMetadata = (previous, incoming) => {
+	if (!incoming || typeof incoming !== 'object') return previous;
+	if (!previous) return incoming;
+	const populated = (data) => Object.fromEntries(Object.entries(data).filter(([, value]) =>
+		value != null && (typeof value !== 'string' || value.trim())));
+	const author = (data) => typeof data.author === 'string' ? { uniqueId: data.author } : data.author;
+	return {
+		...previous,
+		...populated(incoming),
+		author: { ...author(previous), ...populated(author(incoming) || {}) }
+	};
+};
+
 // Resolve URL and metadata from API sources when needed.
 //
 // Try item-detail when the web API fails or returns no usable video URL.
@@ -111,13 +126,7 @@ const resolveApiSource = async ({
 	if (apiId) {
 		try {
 			const itemDetailData = await getItemDetailApiData(apiId);
-			if (itemDetailData && typeof itemDetailData === 'object') {
-				metadata = metadata ? {
-					...metadata,
-					...itemDetailData,
-					author: { ...metadata.author, ...itemDetailData.author }
-				} : itemDetailData;
-			}
+			metadata = mergeMetadata(metadata, itemDetailData);
 			const itemDetailUrl = getWebVideoUrl(itemDetailData);
 			if (itemDetailUrl) {
 				return { videoUrl: itemDetailUrl, source: 'item-detail-api', apiData: metadata };
@@ -157,8 +166,10 @@ export const resolveDownloadAttempt = async ({
 	attrs,
 	env,
 	nameTemplate,
-	candidates
+	candidates,
+	previousMetadata = null
 }: {
+	previousMetadata?: unknown;
 	videoData: any;
 	attrs: DownloadAttemptAttrs;
 	env: DownloadAttemptEnv;
@@ -212,18 +223,19 @@ export const resolveDownloadAttempt = async ({
 		}
 	}
 
+	const apiData = mergeMetadata(previousMetadata, apiResolution.apiData);
 	const filename = resolveFilename({
 		defaultFilename: attrs.filename,
 		nameTemplate,
 		videoData,
-		apiData: apiResolution.apiData
+		apiData
 	});
 
 	return {
 		videoUrl,
 		source,
 		filename: filename || attrs.filename,
-		apiData: apiResolution.apiData,
+		apiData,
 		needsPreviewWait,
 		blockedReason
 	};
