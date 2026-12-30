@@ -80,7 +80,6 @@ export const executeFirefoxDownload = async ({
 		toastPresenter,
 		toastTag: chainedTag,
 		sourceTag,
-		probeMode: 'video-content-type',
 		logDownload
 	});
 

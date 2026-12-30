@@ -136,15 +136,13 @@ export const handleBatchTimeout = (
 	const liveBatch = store.activeBatches.get(batchId);
 	if (!liveBatch) return false;
 
-	if (liveBatch.pendingItemIds.size > 0) {
-		const unresolved = liveBatch.pendingItemIds.size;
-		liveBatch.failed += unresolved;
-		liveBatch.pendingItemIds.forEach((itemId) => {
-			store.itemToBatch.delete(itemId);
-		});
-		liveBatch.pendingItemIds.clear();
-		notifyBatchSlotWaiters(store, batchId);
-	}
+	// Account for every unfinished item, including queued images and a start
+	// request whose browser callback hasn't returned yet. Otherwise freeing a
+	// slot wakes the queue and starts more downloads after the timeout.
+	liveBatch.failed = liveBatch.total - liveBatch.completed;
+	for (const itemId of liveBatch.pendingItemIds) store.itemToBatch.delete(itemId);
+	liveBatch.pendingItemIds.clear();
+	notifyBatchSlotWaiters(store, batchId);
 
 	liveBatch.launchComplete = true;
 	finalizeBatchIfReady(store, batchId, handlers.onFinal);

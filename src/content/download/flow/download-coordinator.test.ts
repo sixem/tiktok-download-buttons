@@ -53,6 +53,13 @@ describe('Chromium download destinations', () => {
 		expect(URL.revokeObjectURL).not.toHaveBeenCalled();
 	});
 
+	it('does not save a tiny response when the CDN omits Content-Length', async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(new Response('tiny', { headers: { 'Content-Type': 'video/mp4' } }));
+		await startDownload({ url: 'https://www.tiktok.com/short.mp4', filename, sourceTag: 'DOM' });
+		expect(download).not.toHaveBeenCalled();
+		expect(SPLASH.message).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Download blocked' }), expect.anything());
+	});
+
 	it('does not retry or revoke a failed page blob', async () => {
 		await startDownload({ url: pageBlob, filename, sourceTag: 'BLOB' });
 		finish(1, 'SERVER_FORBIDDEN');

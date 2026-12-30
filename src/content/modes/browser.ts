@@ -8,7 +8,8 @@ import { injectActionButton } from '@/content/modes/shared/action-button';
 import { attachSlideshowLauncher } from '@/content/modes/shared/slideshow-launcher';
 
 const BROWSER_ACTION_CONTAINER_SELECTORS = {
-	appPrimary: 'div[class*="-DivCopyLinkContainer"], div[class*="-DivTabMenuContainer"], [data-e2e="browse-copy"]',
+	appCopy: '[data-e2e="browse-video-link"], [data-e2e="browse-copy"]',
+	appPrimary: 'div[class*="-DivCopyLinkContainer"], div[class*="-DivTabMenuContainer"]',
 	appFallback: 'div[class*="-FooterBtnWrapper"], section[class*="-SectionActionBarContainer"]',
 	__nextPrimary: 'div.video-infos-container > div.action-container',
 	__nextFallback: 'section[class*="-SectionActionBarContainer"], div[class*="-action-bar"].vertical'
@@ -43,6 +44,18 @@ const querySlotContainer = (item, selector) => {
 
 const resolveBrowserActionSlot = (item, data) => {
 	if (data.env === TTDB.ENV.APP) {
+		// Current viewers mark the URL and Copy link separately. Insert before
+		// their shared row so the download control never splits the two.
+		const copy = querySlotContainer(item, BROWSER_ACTION_CONTAINER_SELECTORS.appCopy);
+		if (copy) {
+			const row = copy.matches('[data-e2e="browse-video-link"], button, [role="button"]')
+				|| copy.parentElement?.querySelector(':scope > [data-e2e="browse-video-link"]');
+			if (row && copy.parentElement) {
+				return { container: copy.parentElement, insert: 'before', fullWidth: true };
+			}
+			return { container: copy, insert: 'before' };
+		}
+
 		// Prefer the current item subtree to avoid grabbing controls from a stale/adjacent card.
 		// Keep document fallback for layouts where controls are rendered outside the item root.
 		const primary = querySlotContainer(item, BROWSER_ACTION_CONTAINER_SELECTORS.appPrimary);
@@ -77,6 +90,7 @@ const resolveBrowserActionSlot = (item, data) => {
 
 const placeBrowserButton = (slot, button) => {
 	if (!slot?.container) return;
+	button.classList.toggle('ttdb__button_browser--copy-row', !!slot.fullWidth);
 
 	if (slot.insert === 'before') {
 		slot.container.before(button);
@@ -125,6 +139,7 @@ const injectBrowserActionButton = (data) => {
 			return slot?.container?.parentNode || observeRoot?.parentNode || observeRoot || null;
 		},
 		isButtonAlreadyPresent: (slot, nextButton) => {
+			if (nextButton.classList.contains('ttdb__button_browser--copy-row') !== !!slot.fullWidth) return false;
 			if (slot.insert === 'before') return nextButton.nextElementSibling === slot.container;
 			if (slot.insert === 'after') return nextButton.previousElementSibling === slot.container;
 			return nextButton.parentElement === slot.container;

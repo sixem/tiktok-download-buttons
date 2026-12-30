@@ -45,6 +45,29 @@ describe('video viewer action button', () => {
 		expect(document.querySelectorAll('.ttdb__button_browser')).toHaveLength(1);
 	});
 
+	it('keeps Download on its own row above the URL and Copy link across replacements', async () => {
+		const row = '<div class="copy-row"><p data-e2e="browse-video-link">URL</p><button data-e2e="browse-copy">Copy link</button></div>';
+		document.body.innerHTML = `
+			<div role="dialog">
+				<div id="player"><video src="blob:video"></video></div>
+				<aside><section></section>${row}</aside>
+			</div>`;
+		const player = document.querySelector('#player') as HTMLElement;
+		createBrowserMode()(player, { env: TTDB.ENV.APP, mode: TTDB.MODE.BROWSER, container: player });
+		const button = document.querySelector('.ttdb__button_browser');
+		const verify = () => {
+			const copyRow = document.querySelector('.copy-row');
+			expect(button?.classList.contains('ttdb__button_browser--copy-row')).toBe(true);
+			expect(copyRow?.previousElementSibling).toBe(button);
+			expect(copyRow?.children).toHaveLength(2);
+			expect(document.querySelectorAll('.ttdb__button_browser')).toHaveLength(1);
+		};
+		verify();
+		const old = document.querySelector('.copy-row') as HTMLElement;
+		old.outerHTML = `<section></section>${row}`;
+		await vi.waitFor(verify);
+	});
+
 	it('restores the download button when the information panel is replaced', async () => {
 		document.body.innerHTML = `
 			<div role="dialog">

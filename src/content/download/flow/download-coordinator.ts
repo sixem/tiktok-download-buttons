@@ -92,7 +92,6 @@ const ensureCoordinatorDownloadStatusListener = () => {
 				toastPresenter: retryPresenter,
 				toastTag: chainedTag,
 				sourceTag: session.sourceTag || null,
-				probeMode: 'video-content-type',
 				logDownload: TTDB.LOG?.ns?.('download')
 			}).then((started) => {
 				if (!started) {

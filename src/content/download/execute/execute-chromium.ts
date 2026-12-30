@@ -3,8 +3,8 @@
 // Both page blobs and fetched videos go through the downloads API so
 // Chromium can create the configured subfolder and report completion.
 
-import { TTDB, UTIL } from '@/content/core/state';
-import { sendRuntimeMessage } from '@/content/utils';
+import { TTDB } from '@/content/core/state';
+import { readVideoBlob, sendRuntimeMessage } from '@/content/utils';
 import { registerPendingDownloadSession } from '@/content/download/state/session-store';
 import type { DownloadToastPresenter } from '@/content/download/ui/toast-presenter';
 import type { DownloadTag } from '@/types';
@@ -47,7 +47,8 @@ export const executeChromiumDownload = async ({
 		let objectUrl: string | null = null;
 		if (!url.startsWith('blob:')) {
 			const probeResponse = await fetch(url, TTDB.headers);
-			if (!UTIL.validateVideoRequest(probeResponse) || !probeResponse.body) {
+			const responseBlob = await readVideoBlob(probeResponse);
+			if (!responseBlob) {
 				logDownload.warn(
 					`Attempt ${attemptLabel}: probe failed (${probeResponse.headers.get('Content-Type') || ''} - ${probeResponse.status})`
 				);
@@ -58,7 +59,6 @@ export const executeChromiumDownload = async ({
 
 			logDownload.info(`Attempt ${attemptLabel}: probe valid`, probeResponse);
 
-			const responseBlob = await probeResponse.blob();
 			objectUrl = URL.createObjectURL(responseBlob);
 		}
 

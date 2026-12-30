@@ -20,6 +20,13 @@ a.ttdb__button_browser[hidden]
     display: none;
 }
 
+a.ttdb__button_browser.ttdb__button_browser--copy-row
+{
+    box-sizing: border-box;
+    width: 100%;
+    margin: 16px 0 0 !important;
+}
+
 a.ttdb__button_browser:visited
 {
     text-decoration: none !important;

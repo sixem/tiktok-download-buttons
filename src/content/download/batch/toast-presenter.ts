@@ -12,7 +12,7 @@ export const renderProgressToast = (batch: BatchSession) => {
 	const remaining = Math.max(batch.total - done, 0);
 	SPLASH.message({
 		title: 'Downloading images',
-		detail: `${done}/${batch.total} completed`,
+		detail: `${batch.completed}/${batch.total} completed`,
 		meta: `Failed: ${batch.failed} | Remaining: ${remaining}`
 	}, {
 		id: batch.toastId,
@@ -21,6 +21,21 @@ export const renderProgressToast = (batch: BatchSession) => {
 		spinner: true,
 		hideMeta: false,
 		tag: null
+	});
+};
+
+export const renderTimeoutToast = (batch: BatchSession) => {
+	SPLASH.message?.({
+		title: 'Image batch timed out',
+		detail: `${batch.completed}/${batch.total} confirmed. Check Downloads before retrying.`
+	}, {
+		id: batch.toastId,
+		state: 2,
+		duration: 6500,
+		sticky: false,
+		spinner: false,
+		hideMeta: true,
+		tag: IMAGE_BATCH.toastTag
 	});
 };
 
