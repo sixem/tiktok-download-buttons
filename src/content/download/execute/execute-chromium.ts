@@ -1,17 +1,18 @@
 // Chromium download executor.
 //
-// Chromium probes the URL in-page, then hands an object URL to the service worker
-// so the browser can complete the download without a second network request.
+// Both page blobs and fetched videos go through the downloads API so
+// Chromium can create the configured subfolder and report completion.
 
-import { TTDB, UTIL } from '@/content/core/state';
-import { sendRuntimeMessage } from '@/content/utils';
+import { TTDB } from '@/content/core/state';
+import { readVideoBlob, sendRuntimeMessage } from '@/content/utils';
 import { registerPendingDownloadSession } from '@/content/download/state/session-store';
 import type { DownloadToastPresenter } from '@/content/download/ui/toast-presenter';
 import type { DownloadTag } from '@/types';
 
 const CHROMIUM_SAFETY_REVOKE_MS = 2 * 60 * 60 * 1000;
 
-const revokeObjectUrl = (objectUrl: string) => {
+const revokeObjectUrl = (objectUrl: string | null) => {
+	if (!objectUrl) return;
 	try {
 		URL.revokeObjectURL(objectUrl);
 	} catch (_) {
@@ -26,6 +27,7 @@ export const executeChromiumDownload = async ({
 	toastId,
 	sourceTag,
 	attemptLabel,
+	isRetry = false,
 	toastPresenter,
 	logDownload
 }: {
@@ -35,31 +37,36 @@ export const executeChromiumDownload = async ({
 	toastId: string;
 	sourceTag: DownloadTag;
 	attemptLabel: string;
+	isRetry?: boolean;
 	toastPresenter: DownloadToastPresenter;
 	logDownload: any;
 }) => {
 	try {
-		const probeResponse = await fetch(url, TTDB.headers);
-		if (!UTIL.validateVideoRequest(probeResponse) || !probeResponse.body) {
-			logDownload.warn(
-				`Attempt ${attemptLabel}: probe failed (${probeResponse.headers.get('Content-Type') || ''} - ${probeResponse.status})`,
-				probeResponse
-			);
-			logDownload.warn(`Attempt ${attemptLabel}: download blocked (no tab fallback)`);
-			toastPresenter.showBlockedNoTabFallback();
-			return;
+		// TikTok owns existing blob URLs. Never revoke those or fetch them
+		// a second time. Track only object URLs created by the extension.
+		let objectUrl: string | null = null;
+		if (!url.startsWith('blob:')) {
+			const probeResponse = await fetch(url, TTDB.headers);
+			const responseBlob = await readVideoBlob(probeResponse);
+			if (!responseBlob) {
+				logDownload.warn(
+					`Attempt ${attemptLabel}: probe failed (${probeResponse.headers.get('Content-Type') || ''} - ${probeResponse.status})`
+				);
+				logDownload.warn(`Attempt ${attemptLabel}: download blocked (no tab fallback)`);
+				toastPresenter.showBlockedNoTabFallback();
+				return;
+			}
+
+			logDownload.info(`Attempt ${attemptLabel}: probe valid`, probeResponse);
+
+			objectUrl = URL.createObjectURL(responseBlob);
 		}
-
-		logDownload.info(`Attempt ${attemptLabel}: probe valid`, probeResponse);
-
-		const responseBlob = await probeResponse.blob();
-		const objectUrl = URL.createObjectURL(responseBlob);
 
 		let response: any = null;
 		try {
 			response = await sendRuntimeMessage({
 				task: 'fileDownload',
-				url: objectUrl,
+				url: objectUrl ?? url,
 				filename,
 				subFolder
 			});
@@ -83,7 +90,7 @@ export const executeChromiumDownload = async ({
 					filename,
 					sourceTag,
 					originalUrl: url,
-					hasRetried: false
+					retry: objectUrl && !isRetry ? { method: 'chromium', subFolder } : null
 				},
 				safetyTimeoutMs: CHROMIUM_SAFETY_REVOKE_MS
 			});

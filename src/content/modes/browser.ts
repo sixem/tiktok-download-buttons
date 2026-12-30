@@ -1,13 +1,15 @@
 import { TTDB } from '@/content/core/state';
 import { createButton, setDownloadButtonIconVariant } from '@/content/ui/buttons';
 import { itemData } from '@/content/items/data-registry';
+import { detachPreviewCapture } from '@/content/download/flow/preview-button-interactivity';
 import { downloadHook } from '@/content/download/flow/download-hook';
 import { collectSlideshowImageUrls } from '@/content/slideshow/collect-image-urls';
 import { injectActionButton } from '@/content/modes/shared/action-button';
 import { attachSlideshowLauncher } from '@/content/modes/shared/slideshow-launcher';
 
 const BROWSER_ACTION_CONTAINER_SELECTORS = {
-	appPrimary: 'div[class*="-DivCopyLinkContainer"], div[class*="-DivTabMenuContainer"], [data-e2e="browse-copy"]',
+	appCopy: '[data-e2e="browse-video-link"], [data-e2e="browse-copy"]',
+	appPrimary: 'div[class*="-DivCopyLinkContainer"], div[class*="-DivTabMenuContainer"]',
 	appFallback: 'div[class*="-FooterBtnWrapper"], section[class*="-SectionActionBarContainer"]',
 	__nextPrimary: 'div.video-infos-container > div.action-container',
 	__nextFallback: 'section[class*="-SectionActionBarContainer"], div[class*="-action-bar"].vertical'
@@ -25,26 +27,35 @@ const hasBrowserVideoElement = (item) => {
 };
 
 const resolveBrowserContentKind = (item) => {
-	const slideshowUrls = collectSlideshowImageUrls(item);
-	const hasVideoElement = hasBrowserVideoElement(item);
-
-	if (slideshowUrls.length > 0 && !hasVideoElement) {
-		return 'slideshow';
-	}
-
-	if (hasVideoElement) {
-		return 'video';
-	}
-
-	return 'none';
+	if (hasBrowserVideoElement(item)) return 'video';
+	return collectSlideshowImageUrls(item).length ? 'slideshow' : 'none';
 };
 
 const querySlotContainer = (item, selector) => {
-	return item.querySelector(selector) || document.querySelector(selector);
+	const local = item.querySelector(selector);
+	if (local) return local;
+	// Keep sibling controls in the same viewer. An underlying feed often
+	// still has its own action rail while the dialog is open.
+	const dialog = item.closest('[role="dialog"]');
+	const overlay = item.closest('div[class*="-DivBrowserModeContainer"]');
+	const panel = dialog || overlay?.parentElement || item.parentElement;
+	return panel?.querySelector(selector) || null;
 };
 
 const resolveBrowserActionSlot = (item, data) => {
 	if (data.env === TTDB.ENV.APP) {
+		// Current viewers mark the URL and Copy link separately. Insert before
+		// their shared row so the download control never splits the two.
+		const copy = querySlotContainer(item, BROWSER_ACTION_CONTAINER_SELECTORS.appCopy);
+		if (copy) {
+			const row = copy.matches('[data-e2e="browse-video-link"], button, [role="button"]')
+				|| copy.parentElement?.querySelector(':scope > [data-e2e="browse-video-link"]');
+			if (row && copy.parentElement) {
+				return { container: copy.parentElement, insert: 'before', fullWidth: true };
+			}
+			return { container: copy, insert: 'before' };
+		}
+
 		// Prefer the current item subtree to avoid grabbing controls from a stale/adjacent card.
 		// Keep document fallback for layouts where controls are rendered outside the item root.
 		const primary = querySlotContainer(item, BROWSER_ACTION_CONTAINER_SELECTORS.appPrimary);
@@ -79,6 +90,7 @@ const resolveBrowserActionSlot = (item, data) => {
 
 const placeBrowserButton = (slot, button) => {
 	if (!slot?.container) return;
+	button.classList.toggle('ttdb__button_browser--copy-row', !!slot.fullWidth);
 
 	if (slot.insert === 'before') {
 		slot.container.before(button);
@@ -101,6 +113,7 @@ const placeBrowserButton = (slot, button) => {
 const injectBrowserActionButton = (data) => {
 	const { resolveActionSlot, button, initializeButton, observeRoot } = data;
 	injectActionButton<any>({
+		owner: observeRoot,
 		resolveSlot: resolveActionSlot,
 		button,
 		init: initializeButton,
@@ -126,6 +139,7 @@ const injectBrowserActionButton = (data) => {
 			return slot?.container?.parentNode || observeRoot?.parentNode || observeRoot || null;
 		},
 		isButtonAlreadyPresent: (slot, nextButton) => {
+			if (nextButton.classList.contains('ttdb__button_browser--copy-row') !== !!slot.fullWidth) return false;
 			if (slot.insert === 'before') return nextButton.nextElementSibling === slot.container;
 			if (slot.insert === 'after') return nextButton.previousElementSibling === slot.container;
 			return nextButton.parentElement === slot.container;
@@ -145,28 +159,28 @@ const attachBrowserSlideshowPickerLauncher = (button, item) => {
 
 const syncBrowserButtonBehavior = (button, item, data) => {
 	const kind = resolveBrowserContentKind(item);
-
-	if (kind === 'slideshow') {
-		button.setAttribute('data-ttdb-content-type', 'slideshow');
-		setDownloadButtonIconVariant(button, 'list');
-		attachBrowserSlideshowPickerLauncher(button, item);
-		setBrowserButtonInteractive(button);
-		item.setAttribute('is-downloadable', 'true');
-		return true;
+	const changed = button.getAttribute('data-ttdb-content-type') !== kind;
+	button.hidden = kind === 'none';
+	if (kind !== 'video') {
+		// The same viewer and control can survive video → photo → video.
+		detachPreviewCapture(item);
+		button.removeAttribute('video-id');
+		button.removeAttribute('data-video-page-url');
+		button.removeAttribute('filename');
+		button.ttdbVideoData = undefined;
 	}
+	button.setAttribute('data-ttdb-content-type', kind);
+	if (kind === 'none') return false;
 
 	if (kind === 'video') {
-		button.setAttribute('data-ttdb-content-type', 'video');
-		setDownloadButtonIconVariant(button, 'regular');
-		downloadHook(button, itemData.get(item, data));
-		setBrowserButtonInteractive(button);
-		item.setAttribute('is-downloadable', 'true');
-		return true;
+		if (changed) setDownloadButtonIconVariant(button, 'regular');
+		void downloadHook(button, itemData.get(item, data));
+	} else {
+		if (changed) setDownloadButtonIconVariant(button, 'list');
+		attachBrowserSlideshowPickerLauncher(button, item);
 	}
-
-	button.setAttribute('data-ttdb-content-type', 'none');
-	item.removeAttribute('is-downloadable');
-	return false;
+	setBrowserButtonInteractive(button);
+	return true;
 };
 
 const setupBrowserContentObserver = (button, item, data) => {
@@ -174,21 +188,20 @@ const setupBrowserContentObserver = (button, item, data) => {
 		TTDB.observers.browserObserver.disconnect();
 	}
 
-	const callback = (mutationsList) => {
-		for (const mutation of mutationsList) {
-			if (mutation.type === 'childList') {
-				clearTimeout(TTDB.timers.browserObserver);
-				TTDB.timers.browserObserver = setTimeout(() => {
-					syncBrowserButtonBehavior(button, item, data);
-				}, 100);
-			}
-		}
-	};
-
-	TTDB.observers.browserObserver = new MutationObserver(callback);
-	TTDB.observers.browserObserver.observe(item, {
+	clearTimeout(TTDB.timers.browserObserver);
+	const observer = new MutationObserver((records) => {
+		if (records.every(record => button.contains(record.target))) return;
+		clearTimeout(TTDB.timers.browserObserver);
+		TTDB.timers.browserObserver = setTimeout(() => {
+			if (item.isConnected) syncBrowserButtonBehavior(button, item, data);
+		}, 100);
+	});
+	TTDB.observers.browserObserver = observer;
+	observer.observe(item, {
 		childList: true,
-		subtree: true
+		subtree: true,
+		attributes: true,
+		attributeFilter: ['id', 'src']
 	});
 };
 
@@ -199,10 +212,17 @@ export const createBrowserMode = () => (item, data) => {
 
 	const button = createButton.BROWSER();
 	button.ttdbItem = item;
+	// Reserve the slot even while TikTok is rendering the controls.
+	item.setAttribute('is-downloadable', 'true');
 	// TikTok can switch the viewer's post before the debounced content observer
 	// updates this reused button. Refuse a stale click instead of downloading a
 	// different post. Preserve legacy layouts where no post ID is available.
 	button.addEventListener('click', (event) => {
+		if (!item.isConnected || button.hidden || button.getAttribute('data-ttdb-content-type') !== resolveBrowserContentKind(item)) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			return;
+		}
 		if (button.getAttribute('data-ttdb-content-type') !== 'video') return;
 		const buttonId = button.getAttribute('video-id');
 		const pageId = /^\/@[^/]+\/video\/(\d+)(?:\/|$)/.exec(window.location.pathname)?.[1];
@@ -220,7 +240,6 @@ export const createBrowserMode = () => (item, data) => {
 		initializeButton: (browserButton) => {
 			syncBrowserButtonBehavior(browserButton, item, data);
 			setupBrowserContentObserver(browserButton, item, data);
-			browserButton.ttIsProcessed = true;
 		}
 	});
 

@@ -59,6 +59,28 @@ describe('image batch session store', () => {
 		expect(store.batchSlotWaiters.has(batch.id)).toBe(false);
 	});
 
+	it('stops queued images on timeout and ignores late status events', async () => {
+		const store = createImageBatchStore();
+		const batch = createBatchSession('queued', 6);
+		const onFinal = vi.fn();
+		batch.completed = 1;
+		batch.failed = 1;
+		store.activeBatches.set(batch.id, batch);
+		for (const itemId of [10, 11]) {
+			store.itemToBatch.set(itemId, batch.id);
+			batch.pendingItemIds.add(itemId);
+		}
+		const waiting = waitForBatchSlot(store, batch.id, batch, 2);
+		handleBatchTimeout(store, batch.id, { onFinal });
+		await waiting;
+		expect(store.activeBatches.size).toBe(0);
+		expect(store.itemToBatch.size).toBe(0);
+		expect(store.batchSlotWaiters.size).toBe(0);
+		expect(batch).toMatchObject({ completed: 1, failed: 5, launchComplete: true });
+		expect(handleDownloadStatus(store, { task: 'downloadStatus', itemId: 10, state: 'complete' })).toBe(false);
+		expect(onFinal).toHaveBeenCalledOnce();
+	});
+
 	it('updates complete/error statuses and finalizes after the last pending item settles', () => {
 		const store = createImageBatchStore();
 		const batch = createBatchSession('batch-status', 2);

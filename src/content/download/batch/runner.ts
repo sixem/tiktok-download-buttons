@@ -22,6 +22,7 @@ import {
 } from '@/content/download/batch/session-store';
 import {
 	renderFinalToast,
+	renderTimeoutToast,
 	renderProgressToast,
 	showNoImagesSelectedToast
 } from '@/content/download/batch/toast-presenter';
@@ -89,6 +90,7 @@ const startSingleImageDownload = async (args: {
 			filename,
 			subFolder
 		});
+		if (!imageBatchStore.activeBatches.has(batchId)) return;
 		const response = (rawResponse || null) as DownloadStartResponse | null;
 
 		if (response?.success && typeof response.itemId === 'number') {
@@ -104,15 +106,14 @@ const startSingleImageDownload = async (args: {
 
 		batch.failed += 1;
 		logDownload.warn('image download failed to start', {
-			filename,
-			url: asset.url,
+			index,
 			response
 		});
 	} catch (error) {
+		if (!imageBatchStore.activeBatches.has(batchId)) return;
 		batch.failed += 1;
 		logDownload.warn('image download request error', {
-			filename,
-			url: asset.url,
+			index,
 			error
 		});
 	}
@@ -144,7 +145,7 @@ export const downloadImageBatch = async ({
 	imageBatchStore.activeBatches.set(batchId, batch);
 	batch.timeoutId = setTimeout(() => {
 		handleBatchTimeout(imageBatchStore, batchId, {
-			onFinal: renderFinalToast
+			onFinal: renderTimeoutToast
 		});
 	}, IMAGE_BATCH.maxWaitMs) as unknown as number;
 	renderProgressToast(batch);
@@ -153,7 +154,7 @@ export const downloadImageBatch = async ({
 	// start new requests only when active in-browser downloads drop below limit.
 	for (let nextIndex = 0; nextIndex < normalizedAssets.length; nextIndex += 1) {
 		await waitForBatchSlot(imageBatchStore, batchId, batch, IMAGE_BATCH.maxActiveDownloads);
-		if (!imageBatchStore.activeBatches.has(batchId)) break;
+		if (!imageBatchStore.activeBatches.has(batchId)) return;
 
 		const entry = normalizedAssets[nextIndex];
 		await startSingleImageDownload({
@@ -166,9 +167,8 @@ export const downloadImageBatch = async ({
 			logDownload
 		});
 
-		if (!isBatchSettled(batch)) {
-			renderProgressToast(batch);
-		}
+		if (!imageBatchStore.activeBatches.has(batchId)) return;
+		renderProgressToast(batch);
 	}
 	batch.launchComplete = true;
 

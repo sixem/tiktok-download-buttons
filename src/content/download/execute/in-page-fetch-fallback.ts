@@ -3,28 +3,11 @@
 // This keeps retry behavior in one place so Firefox retry paths and future
 // fallback call-sites do not drift in probe logic or toast semantics.
 
-import { TTDB, UTIL } from '@/content/core/state';
+import { readVideoBlob } from '@/content/utils/network';
+import { TTDB } from '@/content/core/state';
 import { IN_PAGE_FETCH } from '@/content/download/constants';
 import { attemptBlobAnchorDownload } from '@/content/download/execute/blob-anchor';
 import type { DownloadToastPresenter } from '@/content/download/ui/toast-presenter';
-
-export type InPageFetchProbeMode = 'strict' | 'video-content-type';
-
-const validateProbeResponse = (response: Response, probeMode: InPageFetchProbeMode) => {
-	if (probeMode === 'strict') {
-		return {
-			isValid: !!UTIL.validateVideoRequest(response) && !!response?.body,
-			contentType: response?.headers?.get?.('Content-Type') || ''
-		};
-	}
-
-	const contentType = response?.headers?.get?.('Content-Type') || '';
-	const looksLikeVideo = contentType.includes('video/') || contentType.includes('application/octet-stream');
-	return {
-		isValid: !!response?.ok && !!response?.body && looksLikeVideo,
-		contentType
-	};
-};
 
 export const formatChainedDownloadTag = (fromTag: string | null | undefined, toTag: string) => {
 	if (!toTag) return fromTag || null;
@@ -39,7 +22,6 @@ export const executeInPageFetchBlobFallback = async ({
 	toastPresenter,
 	toastTag,
 	sourceTag = null,
-	probeMode = 'video-content-type',
 	logDownload
 }: {
 	url: string;
@@ -47,7 +29,6 @@ export const executeInPageFetchBlobFallback = async ({
 	toastPresenter: DownloadToastPresenter;
 	toastTag?: string | null;
 	sourceTag?: string | null;
-	probeMode?: InPageFetchProbeMode;
 	logDownload: any;
 }) => {
 	const resolvedToastTag = typeof toastTag === 'string' ? toastTag : sourceTag;
@@ -60,18 +41,16 @@ export const executeInPageFetchBlobFallback = async ({
 		toastPresenter.showRetryingInPageFetch();
 
 		const response = await fetch(url, TTDB.headers);
-		const probe = validateProbeResponse(response, probeMode);
-		if (!probe.isValid) {
+		const blob = await readVideoBlob(response);
+		if (!blob) {
 			logDownload?.warn?.('in-page fetch fallback probe failed', {
 				status: response?.status,
-				contentType: probe.contentType || null,
-				probeMode,
+				contentType: response.headers.get('Content-Type'),
 				sourceTag: sourceTag || null
 			});
 			return false;
 		}
 
-		const blob = await response.blob();
 		const blobUrl = URL.createObjectURL(blob);
 		const started = attemptBlobAnchorDownload(blobUrl, filename);
 
@@ -90,14 +69,12 @@ export const executeInPageFetchBlobFallback = async ({
 
 		logDownload?.info?.('in-page fetch fallback result', {
 			started,
-			probeMode,
 			sourceTag: sourceTag || null
 		});
 		return started;
 	} catch (error) {
 		logDownload?.warn?.('in-page fetch fallback error', {
 			error,
-			probeMode,
 			sourceTag: sourceTag || null
 		});
 		return false;

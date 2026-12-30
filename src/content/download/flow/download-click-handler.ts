@@ -1,7 +1,7 @@
 // Download click handler.
 //
 // This module owns the click-time orchestration: stop TikTok's bubbling handlers,
-// resolve the best URL, show click-time feedback, and dispatch the selected strategy.
+// resolve the best URL, show feedback, and start the browser download.
 // Button setup and hover-preview wiring live in `download-hook.ts` and
 // `preview-button-interactivity.ts`.
 
@@ -14,13 +14,13 @@ import {
 	startButtonLoading
 } from '@/content/utils';
 import { DOWNLOAD_HOOK } from '@/content/download/constants';
-import {
-	downloadViaApi,
-	downloadViaBlob,
-	downloadViaDom,
-	downloadViaIntercept
-} from '@/content/download/strategies';
-import { getVideoUrlFromButtonContext } from '@/content/extractors/video-url';
+import { DEFAULT_NAMING_TEMPLATE } from '@/content/download/filename';
+import { startDownload } from '@/content/download/flow/download-coordinator';
+import { isCurrentCardButton } from '@/content/modes/shared/card-binding';
+import { getGridCaption } from '@/content/item-data/grid';
+import { getFeedAuthor } from '@/content/item-data/feed';
+import { extractDescriptionText } from '@/content/item-data/extraction-helpers';
+import { getButtonMedia } from '@/content/extractors/video-url';
 import {
 	armPreviewCapture,
 	getCachedPreviewUrl,
@@ -32,16 +32,13 @@ import {
 	type DownloadAttemptSource
 } from '@/content/download/flow/resolve-download-attempt';
 import { nextAttemptIdForKey } from '@/content/download/flow/attempt-counter';
-import type { ItemVideoData } from '@/types';
+import type { DownloadTag, ItemVideoData } from '@/types';
 
 const getNameTemplate = async () => {
 	const nameTemplate = await getStoredSetting('download-naming-template');
 
-	if (!(typeof nameTemplate === 'string' || nameTemplate instanceof String) || nameTemplate.length < 1) {
-		return false;
-	}
-
-	return nameTemplate.trim();
+	if (!(typeof nameTemplate === 'string' || nameTemplate instanceof String)) return DEFAULT_NAMING_TEMPLATE;
+	return nameTemplate.trim() || DEFAULT_NAMING_TEMPLATE;
 };
 
 const readButtonDownloadAttrs = (button: HTMLElement, videoData: ItemVideoData): DownloadAttemptAttrs => {
@@ -95,8 +92,8 @@ const waitForPreviewUrlFromClick = async ({
 		hideMeta: true
 	});
 
-	const waited = await waitForPreviewUrl(apiId, DOWNLOAD_HOOK.previewWaitMs);
-	SPLASH.dismiss(prepToastId);
+	const waited = await waitForPreviewUrl(apiId, DOWNLOAD_HOOK.previewWaitMs)
+		.finally(() => SPLASH.dismiss(prepToastId));
 
 	if (waited) {
 		logDownload.info(`Attempt ${attemptLabel}: preview URL captured`, {
@@ -114,38 +111,12 @@ const waitForPreviewUrlFromClick = async ({
 	return waited;
 };
 
-const dispatchDownloadStrategy = ({
-	source,
-	videoUrl,
-	filename,
-	button,
-	attemptId,
-	downloadContext
-}: {
-	source: DownloadAttemptSource;
-	videoUrl: string;
-	filename: string;
-	button: HTMLElement;
-	attemptId: number;
-	downloadContext: any;
-}) => {
-	// Make the chosen download method explicit at the call-site.
-	// This keeps the coordinator "dumb" and makes debugging a lot easier.
-	switch (source) {
-		case 'web-api':
-		case 'item-detail-api':
-			downloadViaApi(videoUrl, filename, button, attemptId, downloadContext);
-			break;
-		case 'preview-cache':
-			downloadViaIntercept(videoUrl, filename, button, attemptId, downloadContext);
-			break;
-		case 'dom-blob':
-			downloadViaBlob(videoUrl, filename, button, attemptId, downloadContext);
-			break;
-		default:
-			downloadViaDom(videoUrl, filename, button, attemptId, downloadContext);
-			break;
-	}
+const sourceTags: Record<NonNullable<DownloadAttemptSource>, DownloadTag> = {
+	'web-api': 'API',
+	'item-detail-api': 'API',
+	'preview-cache': 'INTERCEPT',
+	'dom-blob': 'BLOB',
+	dom: 'DOM'
 };
 
 // Firefox API downloads are started from the extension context, so some signed
@@ -159,7 +130,7 @@ const getRefererCandidate = (pageUrl: string | null) => {
 	return /^https?:/i.test(currentUrl) ? currentUrl : null;
 };
 
-export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemVideoData) => async (e: MouseEvent) => {
+export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemVideoData) => async (e: MouseEvent) => {
 	// Browser mode can reuse a single button across mode switches.
 	// If this button is currently acting as slideshow launcher, let that handler run.
 	if (button.getAttribute('data-ttdb-content-type') === 'slideshow') {
@@ -179,6 +150,8 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 
 	startButtonLoading(button);
 
+	// The viewer can reuse both the element and its data while settings load.
+	const videoData = { ...boundData };
 	const attrs = readButtonDownloadAttrs(button, videoData);
 	const logDownload = TTDB.LOG.ns('download');
 	const attemptKey = String(attrs.apiId || videoData.videoApiId || videoData.id || attrs.url || 'unknown');
@@ -193,11 +166,20 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 	});
 
 	try {
-		// The viewer can replace its video while settings or browser info load.
-		// Capture the clicked post's media before yielding to the event loop.
-		const domVideoUrl = getVideoUrlFromButtonContext(button);
-		const nameTemplate = await getNameTemplate();
-		const runtimeInfo = await getRuntimeInfo();
+		// Capture late-rendered credits and media together before the first await.
+		const media = getButtonMedia(button);
+		const domVideoUrl = media.url;
+		const card = button.ttdbItem;
+		if (card && attrs.apiId) {
+			const grid = button.classList.contains('ttdb__button_grid');
+			const feed = button.classList.contains('ttdb__button_feed');
+			const author = feed ? getFeedAuthor(card) : null;
+			videoData.user = media.user || author || videoData.user;
+			videoData.description = media.description
+				?? (grid ? getGridCaption(card, attrs.apiId) : extractDescriptionText(card))
+				?? videoData.description;
+		}
+		const [nameTemplate, runtimeInfo] = await Promise.all([getNameTemplate(), getRuntimeInfo()]);
 
 		if (domVideoUrl) {
 			logDownload.info(`Attempt ${attemptLabel}: DOM URL found`, {
@@ -240,7 +222,17 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 				attemptLabel
 			});
 
+			// Firefox may mount a player on hover without exposing resource
+			// timing. Only re-read a card still bound to the original post.
+			const lateMedia = card && isCurrentCardButton(card, button)
+				&& button.getAttribute('video-id') === attrs.apiId ? getButtonMedia(button) : null;
+			if (lateMedia) {
+				videoData.user ||= lateMedia.user;
+				videoData.description ??= lateMedia.description;
+			}
+
 			resolution = await resolveDownloadAttempt({
+				previousMetadata: resolution.apiData,
 				videoData,
 				attrs,
 				env: {
@@ -248,7 +240,7 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 				},
 				nameTemplate,
 				candidates: {
-					domVideoUrl,
+					domVideoUrl: lateMedia?.url || domVideoUrl,
 					previewCachedUrl: getCachedPreviewUrl(attrs.apiId),
 					previewWaitedUrl: waitedPreviewUrl,
 					previewWaitAttempted: true
@@ -257,10 +249,7 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 		}
 
 		if (resolution.blockedReason === 'firefox-blob') {
-			logDownload.warn(`Attempt ${attemptLabel}: blob URL blocked on Firefox`, {
-				videoKey: attemptKey,
-				url: domVideoUrl
-			});
+			logDownload.warn(`Attempt ${attemptLabel}: blob URL blocked on Firefox`);
 			SPLASH.message({
 				title: 'Download blocked on Firefox',
 				detail: 'This video only exposed a blob URL. Hover the card to load a preview, then try again.'
@@ -273,11 +262,7 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 		}
 
 		if (!resolution.videoUrl) {
-			logDownload.warn(`Attempt ${attemptLabel}: no video URL resolved`, {
-				videoKey: attemptKey,
-				filename: resolution.filename,
-				videoId: attrs.apiId
-			});
+			logDownload.warn(`Attempt ${attemptLabel}: no video URL resolved`);
 			SPLASH.message({
 				title: 'No downloadable video URL',
 				detail: 'Try again, or try another post.'
@@ -291,10 +276,7 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 
 		const resolvedFilename = resolution.filename || attrs.filename;
 		if (!resolvedFilename) {
-			logDownload.warn(`Attempt ${attemptLabel}: missing filename after resolution`, {
-				videoKey: attemptKey,
-				videoId: attrs.apiId
-			});
+			logDownload.warn(`Attempt ${attemptLabel}: missing filename after resolution`);
 			return;
 		}
 
@@ -313,14 +295,21 @@ export const createDownloadClickHandler = (button: HTMLElement, videoData: ItemV
 			pageUrl: getRefererCandidate(attrs.pageUrl || null)
 		};
 
-		dispatchDownloadStrategy({
-			source: resolution.source,
-			videoUrl: resolution.videoUrl,
+		// Keep the button busy until the browser accepts or rejects the request.
+		// Chromium may still be fetching the file after URL resolution finishes.
+		await startDownload({
+			url: resolution.videoUrl,
 			filename: resolvedFilename,
-			button,
 			attemptId,
-			downloadContext
+			context: downloadContext,
+			sourceTag: sourceTags[resolution.source ?? 'dom']
 		});
+	} catch (error) {
+		logDownload.error('Could not prepare the download', error);
+		SPLASH.message({
+			title: 'Could not start download',
+			detail: 'Try again. If the extension was updated, refresh this tab.'
+		}, { duration: 6000, state: 3, hideMeta: true });
 	} finally {
 		clearButtonLoading(button);
 	}

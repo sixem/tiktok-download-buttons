@@ -72,6 +72,7 @@ export default defineConfig({
 		rollupOptions: {
 			input: {
 				main: path.join(SRC_DIR, 'main.ts'),
+				explore: path.join(SRC_DIR, 'explore.ts'),
 				service: path.join(SRC_DIR, 'service.ts'),
 				popup: path.join(SRC_DIR, 'popup.ts')
 			},

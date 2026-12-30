@@ -45,6 +45,29 @@ describe('video viewer action button', () => {
 		expect(document.querySelectorAll('.ttdb__button_browser')).toHaveLength(1);
 	});
 
+	it('keeps Download on its own row above the URL and Copy link across replacements', async () => {
+		const row = '<div class="copy-row"><p data-e2e="browse-video-link">URL</p><button data-e2e="browse-copy">Copy link</button></div>';
+		document.body.innerHTML = `
+			<div role="dialog">
+				<div id="player"><video src="blob:video"></video></div>
+				<aside><section></section>${row}</aside>
+			</div>`;
+		const player = document.querySelector('#player') as HTMLElement;
+		createBrowserMode()(player, { env: TTDB.ENV.APP, mode: TTDB.MODE.BROWSER, container: player });
+		const button = document.querySelector('.ttdb__button_browser');
+		const verify = () => {
+			const copyRow = document.querySelector('.copy-row');
+			expect(button?.classList.contains('ttdb__button_browser--copy-row')).toBe(true);
+			expect(copyRow?.previousElementSibling).toBe(button);
+			expect(copyRow?.children).toHaveLength(2);
+			expect(document.querySelectorAll('.ttdb__button_browser')).toHaveLength(1);
+		};
+		verify();
+		const old = document.querySelector('.copy-row') as HTMLElement;
+		old.outerHTML = `<section></section>${row}`;
+		await vi.waitFor(verify);
+	});
+
 	it('restores the download button when the information panel is replaced', async () => {
 		document.body.innerHTML = `
 			<div role="dialog">
@@ -105,5 +128,59 @@ describe('video viewer action button', () => {
 		await vi.waitFor(() => expect(button.getAttribute('video-id')).toBe('222'));
 		button.click();
 		expect(mocks.click).toHaveBeenCalledOnce();
+	});
+
+	it('clears video state across empty and slideshow views and restores keyboard activation', async () => {
+		document.body.innerHTML = `
+			<div role="dialog">
+				<div id="player"><div id="xgwrapper-0-111"><video src="blob:first"></video></div></div>
+				<aside><div data-e2e="browse-copy"></div></aside>
+			</div>`;
+		const player = document.querySelector('#player') as HTMLElement;
+		createBrowserMode()(player, { env: TTDB.ENV.APP, mode: TTDB.MODE.BROWSER, container: player });
+		const button = document.querySelector('.ttdb__button_browser') as HTMLElement;
+		button.setAttribute('filename', 'first.mp4');
+		button.setAttribute('data-video-page-url', '/@user/video/111');
+		button.ttdbVideoData = { id: '111', user: 'user', url: null };
+		player.innerHTML = '<div class="swiper-wrapper"><div class="swiper-slide"><img src="https://example.com/1.jpg"></div></div>';
+		button.click();
+		expect(mocks.click).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(button.getAttribute('aria-label')).toBe('Choose images to download'));
+		expect(button.ttdbVideoData).toBeUndefined();
+		for (const attr of ['video-id', 'filename', 'data-video-page-url']) expect(button.hasAttribute(attr)).toBe(false);
+
+		player.replaceChildren();
+		await vi.waitFor(() => expect(button.hidden).toBe(true));
+		player.innerHTML = '<div id="xgwrapper-0-222"><video src="blob:second"></video></div>';
+		await vi.waitFor(() => expect(button.getAttribute('video-id')).toBe('222'));
+		expect(button.hidden).toBe(false);
+		expect(button.getAttribute('aria-label')).toBe('Download video');
+		expect(button.tabIndex).toBe(0);
+		const pageKey = vi.fn();
+		button.parentElement?.addEventListener('keydown', pageKey);
+		for (const repeat of [false, true]) {
+			button.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, repeat }));
+		}
+		expect(mocks.click).toHaveBeenCalledOnce();
+		expect(pageKey).not.toHaveBeenCalled();
+	});
+
+	it('rebinds on an ID-only change and releases the old button when the player leaves', async () => {
+		document.body.innerHTML = `
+			<div role="dialog">
+				<div id="player"><div id="xgwrapper-0-111"><video src="blob:first"></video></div></div>
+				<aside><div data-e2e="browse-copy"></div></aside>
+			</div>`;
+		const player = document.querySelector('#player') as HTMLElement;
+		createBrowserMode()(player, { env: TTDB.ENV.APP, mode: TTDB.MODE.BROWSER, container: player });
+		const button = document.querySelector('.ttdb__button_browser') as HTMLElement;
+		player.firstElementChild?.setAttribute('id', 'xgwrapper-0-222');
+		button.click();
+		expect(mocks.click).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(button.getAttribute('video-id')).toBe('222'));
+		player.remove();
+		await vi.waitFor(() => expect(button.isConnected).toBe(false));
+		button.click();
+		expect(mocks.click).not.toHaveBeenCalled();
 	});
 });

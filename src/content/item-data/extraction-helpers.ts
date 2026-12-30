@@ -30,15 +30,7 @@ export const getTextContent = (element, { trim = true } = {}) => {
 
 export const getUserFromHref = (href) => {
 	if (!href) return null;
-	const parts = href.split('/@');
-	if (parts.length < 2) return null;
-
-	let user = parts[1];
-	if (user.includes('?')) {
-		user = user.split('?')[0];
-	}
-
-	return user || null;
+	return /\/@([^/?#]+)/.exec(href)?.[1] || null;
 };
 
 export const getUserFromProfileLink = (element) => {
@@ -49,28 +41,6 @@ export const getUserFromProfileLink = (element) => {
 export const selectFirst = (container, selectors) => {
 	if (!isQueryable(container)) return null;
 	return container.querySelector(DOM.multiSelector(selectors));
-};
-
-export const selectNamed = (container, selectors, fallback): Record<string, Element | null> => {
-	const resolved: Record<string, Element | null> = {};
-	const fallbackRoot = isQueryable(fallback) ? fallback : null;
-
-	Object.entries(selectors).forEach(([key, selector]) => {
-		const selectorText = String(selector);
-		let found = null;
-
-		if (isQueryable(container)) {
-			found = container.querySelector(selectorText);
-		}
-
-		if (!found && fallbackRoot) {
-			found = fallbackRoot.querySelector(selectorText);
-		}
-
-		resolved[key] = found || null;
-	});
-
-	return resolved;
 };
 
 export const extractDescriptionId = (container, env = TTDB.ENV.APP) => {

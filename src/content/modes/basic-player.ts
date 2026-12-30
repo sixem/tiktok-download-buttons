@@ -7,11 +7,11 @@ export const createBasicPlayerMode = () => (item, data) => {
 	const videoElement = item.querySelector('video');
 	if (!videoElement) return false;
 
-	item.setAttribute('is-downloadable', 'true');
-
 	const buttonWrapper = createButton.BASIC_PLAYER();
 	const parent = data.container.closest('div[class*="-DivLeftContainer "]');
 	if (!parent) return false;
+	const videoData = itemData.get(item, data);
+	item.setAttribute('is-downloadable', 'true');
 
 	const existingButton = parent.querySelector(`.${buttonWrapper.classList[0]}`);
 	if (existingButton) existingButton.remove();
@@ -25,13 +25,11 @@ export const createBasicPlayerMode = () => (item, data) => {
 	const widthTarget = parent.querySelector('div[class*="-DivInfoContainer "]') as HTMLElement | null;
 	DOM.setStyle(button, { width: `${Math.min(widthTarget ? widthTarget.offsetWidth : 240, 240)}px` });
 
-	const videoData = itemData.get(item, data);
-	if (!videoData.url || button.ttIsProcessed) return false;
-
+	// The player can receive its source after the controls mount. The click
+	// handler reads the live video, so wire the button even before src arrives.
 	buttonWrapper.style.display = 'inherit';
 	setTimeout(() => button.style.opacity = '1', 50);
-	downloadHook(button, videoData);
-	button.ttIsProcessed = true;
+	void downloadHook(button, videoData);
 	return true;
 };
 

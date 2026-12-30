@@ -36,6 +36,7 @@ const setBrowserButtonIconVariant = (button: HTMLElement, variant: DownloadIconV
 
 export const setDownloadButtonIconVariant = (button: HTMLElement, variant: DownloadIconVariant) => {
 	if (!button) return;
+	button.setAttribute('aria-label', variant === 'list' ? 'Choose images to download' : 'Download video');
 
 	if (button.classList.contains('ttdb__button_feed')) {
 		setFeedButtonIconVariant(button, variant);
@@ -61,10 +62,18 @@ const createBrowserButtonInner = () => {
 	return inner;
 };
 
-const createBrowserButton = () => {
-	const button = document.createElement('a');
-	button.className = 'ttdb__button_browser';
-	button.appendChild(createBrowserButtonInner());
+// All layouts use anchors to match TikTok's controls. Provide the same
+// keyboard activation everywhere, without forwarding Space to the player.
+const prepareButton = (button: HTMLAnchorElement) => {
+	button.setAttribute('role', 'button');
+	button.setAttribute('aria-label', 'Download video');
+	button.tabIndex = 0;
+	button.addEventListener('keydown', (event) => {
+		if (event.key !== 'Enter' && event.key !== ' ') return;
+		event.preventDefault();
+		event.stopPropagation();
+		if (!event.repeat && !button.hidden) button.click();
+	});
 	return button;
 };
 
@@ -83,24 +92,27 @@ export const createButton = {
 			'background-color': 'rgba(254, 44, 85, 0.08)'
 		});
 
-		wrapper.appendChild(button);
+		wrapper.appendChild(prepareButton(button));
 		return wrapper;
 	},
 	BROWSER: () => {
-		return createBrowserButton();
+		const button = document.createElement('a');
+		button.className = 'ttdb__button_browser';
+		button.appendChild(createBrowserButtonInner());
+		return prepareButton(button);
 	},
 	FEED: () => {
-		return DOM.createButton({
+		return prepareButton(DOM.createButton({
 			content: ['appendChild', createDownloadIcon('regular', 'ttdb__button_feed-icon')],
 			innerType: 'div',
 			class: 'ttdb__button_feed'
-		});
+		}));
 	},
 	GRID: () => {
-		return DOM.createButton({
-			content: false,
+		return prepareButton(DOM.createButton({
+			content: ['appendChild', createDownloadIcon('regular', 'ttdb__button_grid-icon')],
 			class: 'ttdb__button_grid'
-		});
+		}));
 	}
 };
 

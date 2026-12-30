@@ -1,10 +1,10 @@
+import { matchesPostId } from '@/content/extractors/media-identity';
 import { UTIL } from '@/content/core/state';
 import { pipe } from '@/content/core/logging';
 
 type TikTokVideoStruct = {
 	id?: string | number;
 	aweme_id?: string | number;
-	itemStruct?: TikTokVideoStruct;
 	video?: {
 		id?: string | number;
 	};
@@ -59,25 +59,13 @@ export const extractMetaVideoInfo = (rootDocument = document) => {
 	};
 };
 
-const matchesVideoId = (item, videoId) => {
-	if (!item || !videoId) return false;
-	const itemId = item.id || item.aweme_id || item.video?.id || item.itemStruct?.id;
-	return itemId && String(itemId) === String(videoId);
-};
-
 const findVideoStructById = (root, videoId, seen = new Set()) => {
 	if (!root || typeof root !== 'object') return null;
 	if (seen.has(root)) return null;
 	seen.add(root);
 
-	if (matchesVideoId(root, videoId)) {
-		if (root.video) return root;
-		if (root.itemStruct?.video) return root.itemStruct;
-	}
-
-	if (root.itemStruct && matchesVideoId(root.itemStruct, videoId)) {
-		return root.itemStruct;
-	}
+	if (root.video && matchesPostId(root, videoId)) return root;
+	if (root.itemStruct && matchesPostId(root.itemStruct, videoId)) return root.itemStruct;
 
 	const values = Array.isArray(root) ? root : Object.values(root);
 	for (const value of values) {
@@ -92,55 +80,27 @@ export const extractWebappDetail = (UD, videoId = null) => {
 	if (!UD) return { status: null, webappDetail: null };
 
 	const scope = UD.__DEFAULT_SCOPE__ || UD;
-	let status = UTIL.traverseObj<number>(scope, ['webapp.video-detail', 'statusCode']);
-	if (status === undefined || status === null) {
-		status = UTIL.traverseObj<number>(UD, ['webapp.video-detail', 'statusCode']);
-	}
-
-	let webappDetail = UTIL.traverseObj<TikTokVideoStruct>(scope, ['webapp.video-detail', 'itemInfo', 'itemStruct'])
-		|| UTIL.traverseObj<TikTokVideoStruct>(UD, ['webapp.video-detail', 'itemInfo', 'itemStruct']);
-
-	if (videoId && webappDetail && !matchesVideoId(webappDetail, videoId)) {
+	// Use the known page structure first. Searching separately for each leaf
+	// used to walk the entire hydration payload repeatedly on feed pages.
+	const modules = scope.itemModule || scope.ItemModule || UD.itemModule || UD.ItemModule;
+	const detail = scope['webapp.video-detail'] || UD['webapp.video-detail']
+		|| (!modules && UTIL.traverseObj(UD, ['webapp.video-detail']));
+	let status = detail?.statusCode || 0;
+	let webappDetail: TikTokVideoStruct | null = detail?.itemInfo?.itemStruct || null;
+	if (webappDetail && videoId && !matchesPostId(webappDetail, videoId)) {
 		webappDetail = null;
-		status = null;
+		status = 0;
 	}
 
 	if (!webappDetail) {
-		const itemModule = UTIL.traverseObj<Record<string, TikTokVideoStruct>>(scope, ['webapp.video-detail', 'itemModule'])
-			|| UTIL.traverseObj<Record<string, TikTokVideoStruct>>(scope, ['itemModule'])
-			|| UTIL.traverseObj<Record<string, TikTokVideoStruct>>(scope, ['ItemModule'])
-			|| UTIL.traverseObj<Record<string, TikTokVideoStruct>>(UD, ['webapp.video-detail', 'itemModule'])
-			|| UTIL.traverseObj<Record<string, TikTokVideoStruct>>(UD, ['itemModule'])
-			|| UTIL.traverseObj<Record<string, TikTokVideoStruct>>(UD, ['ItemModule']);
-
+		const itemModule = detail?.itemModule || modules;
 		if (itemModule && typeof itemModule === 'object') {
-			if (videoId && itemModule[videoId]) {
-				webappDetail = itemModule[videoId];
-			} else {
-				const moduleValues = Object.values(itemModule);
-				if (videoId) {
-					webappDetail = moduleValues.find((item) => {
-						if (!item) return false;
-						const itemId = item.id || item.aweme_id || item?.video?.id;
-						return itemId && String(itemId) === String(videoId);
-					});
-				}
-				if (!webappDetail && !videoId && moduleValues.length > 0) {
-					webappDetail = moduleValues[0];
-				}
-			}
+			if (!videoId) webappDetail = Object.values<TikTokVideoStruct>(itemModule)[0] || null;
+			else if (matchesPostId(itemModule[videoId], videoId)) webappDetail = itemModule[videoId];
+			else webappDetail = Object.values<TikTokVideoStruct>(itemModule).find(post => matchesPostId(post, videoId)) || null;
 		}
 	}
 
-	if (videoId && webappDetail && !matchesVideoId(webappDetail, videoId)) {
-		webappDetail = null;
-		status = null;
-	}
-
-	if (!webappDetail && videoId) {
-		webappDetail = findVideoStructById(UD, videoId);
-	}
-
-	return { status: status || 0, webappDetail };
+	if (!webappDetail && videoId) webappDetail = findVideoStructById(UD, videoId);
+	return { status, webappDetail };
 };
-

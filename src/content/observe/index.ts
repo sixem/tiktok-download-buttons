@@ -2,28 +2,33 @@
 import { TTDB } from '@/content/core/state';
 import { DOM } from '@/content/core/dom';
 import { pipe } from '@/content/core/logging';
+import { EXPLORE_HERO, EXPLORE_ITEM } from '@/content/item-data/explore';
 import { itemSetup } from '@/content/items/setup-registry';
 import { isElement, isParentNode } from '@/content/utils';
+import { invalidateStaleCard } from '@/content/modes/shared/card-binding';
 import { createAnchoredFeedController } from '@/content/modes/anchored-feed';
 
 const APP_BROWSER_CONTROL_SELECTOR = '[data-e2e="browse-close"], [data-e2e="browse-sound"], [data-e2e="arrow-left"], [data-e2e="arrow-right"], [data-e2e="browse-ellipsis"]';
 
+const GRID_CARD = 'div[id^="grid-item-container-"]';
+const FEED_CARD = 'article[data-e2e="recommend-list-item-container"], article[id^="one-column-item-"]';
+const CARD = [
+	'div[class*="-DivLeftContainer "] div[class*="-DivVideoContainer "] div[class*="-DivContainer "]:not([is-downloadable])',
+	FEED_CARD, GRID_CARD, EXPLORE_HERO, EXPLORE_ITEM, 'main > div#column-list-container > article',
+	'div[class*="-DivItemContainer"]:not([class*="-kdocy-"])',
+	'div.video-feed div.video-feed-item', 'div.video-feed-container div.feed-item-content'
+].join(', ');
+
 const VIDEO_ITEM_SELECTORS = DOM.multiSelector({
-	appItemContainer: 'div[class*="-DivItemContainer"]:not([is-downloadable]):not([class*="-kdocy-"])',
+	appCard: CARD,
 	appBrowserMode: 'div[class*="-DivBrowserModeContainer"]:not([is-downloadable])',
 	appBrowserControls: APP_BROWSER_CONTROL_SELECTOR,
-	appForYouArticle: 'main > div#column-list-container > article:not([is-downloadable])',
-	appForYouArticleData: 'article[data-e2e="recommend-list-item-container"]:not([is-downloadable])',
-	appForYouArticleId: 'article[id^="one-column-item-"]:not([is-downloadable])',
-	appBasicPlayer: 'div[class*="-DivLeftContainer "] div[class*="-DivVideoContainer "] div[class*="-DivContainer "]:not([is-downloadable])',
-	__nextGrid: 'div.video-feed div.video-feed-item:not([is-downloadable])',
-	__nextBig: 'div.video-feed-container div.feed-item-content:not([is-downloadable])',
 	__nextBrowser: 'div.tt-feed div.video-card-big.browse-mode:not([is-downloadable])'
 });
 
 const pendingRoots = new Set<ParentNode>();
 let flushScheduled = false;
-let initialScanQueued = false;
+
 let anchoredFeed: ReturnType<typeof createAnchoredFeedController> | null = null;
 const MAX_ROOTS_PER_FLUSH = 8;
 const APP_BROWSER_ROOT_SELECTOR = [
@@ -32,52 +37,6 @@ const APP_BROWSER_ROOT_SELECTOR = [
 	'div.video-card-big.browse-mode',
 	'div.feed-item-content'
 ].join(', ');
-
-// TikTok is a very dynamic SPA. Some UI changes can happen without a clean "new node added"
-// signal (virtualized lists, delayed hydration, etc.). We keep a small "update window"
-// that re-checks pending roots for a short time after user interaction (scroll/click)
-// or DOM mutations.
-//
-// The loop is:
-// - singleton (can't stack multiple timers),
-// - self-stopping (no idle wakeups once `counter` reaches 0),
-// - restartable (any call to `TTDB.setInterval()` will ensure the loop is running).
-
-const ensureUpdateLoopRunning = () => {
-	TTDB.timers = TTDB.timers || {};
-
-	// `setInterval()` IDs are numbers in the page context.
-	// Be explicit here so `0` (unlikely, but possible in some environments) doesn't bypass the guard.
-	if (typeof TTDB.timers.updateLoop === 'number') {
-		return;
-	}
-
-	TTDB.timers.updateLoop = window.setInterval(() => {
-		if (TTDB.interval.counter > 0) {
-			updatePage();
-			TTDB.interval.counter--;
-			return;
-		}
-
-		// No more scheduled work: stop to avoid idle CPU wakeups.
-		clearInterval(TTDB.timers.updateLoop);
-		TTDB.timers.updateLoop = null;
-	}, TTDB.interval.delay);
-};
-
-const ensureSetIntervalStartsLoop = () => {
-	// Wrap once per page lifetime so repeated bootstrap does not stack wrappers.
-	if (TTDB.__ttdbSetIntervalWrapped) return;
-	TTDB.__ttdbSetIntervalWrapped = true;
-
-	const original = TTDB.setInterval;
-	if (typeof original !== 'function') return;
-
-	TTDB.setInterval = (count) => {
-		original(count);
-		ensureUpdateLoopRunning();
-	};
-};
 
 const queueRoot = (node: Node | null) => {
 	if (!node || !isParentNode(node)) return;
@@ -124,8 +83,7 @@ const shouldQueueNode = (node: Node | null) => {
 };
 
 const queueInitialScan = (root: ParentNode) => {
-	if (initialScanQueued) return;
-	initialScanQueued = true;
+	pendingRoots.clear();
 	queueRoot(root);
 	scheduleFlush();
 };
@@ -156,26 +114,12 @@ const collectVideoItems = (root: ParentNode) => {
 //
 // When that happens, our mode detection must not assume "no `mode` attribute" means "__NEXT".
 // Instead we treat these as GRID cards when they contain a canonical video link.
-const looksLikeAppGridCardWithoutMode = (item: Element) => {
+const hasGridVideoLink = (item: Element) => {
 	// Accept both absolute and relative URLs:
 	// - https://www.tiktok.com/@user/video/<id>
 	// - /@user/video/<id>
 	return !!item.querySelector(
 		'a[href*="/@"][href*="/video/"], a[href*="tiktok.com/@"][href*="/video/"]'
-	);
-};
-
-// Photo-mode feed cards can be APP entries without `div[mode]`.
-// Detect them explicitly so they still enter FEED setup (button injection, click handling).
-const isAppFeedSlideshowCard = (item: Element) => {
-	const isFeedArticle = item.matches(
-		'article[data-e2e="recommend-list-item-container"], article[id^="one-column-item-"]'
-	);
-	if (!isFeedArticle) return false;
-
-	return !!item.querySelector(
-		'section[data-e2e="feed-video"] div.swiper-wrapper div.swiper-slide img[src], '
-		+ 'section[data-e2e="feed-video"] div[class*="DivPhotoPlayerContainer"]'
 	);
 };
 
@@ -191,17 +135,19 @@ const detectItemMode = (item: Element) => {
 
 	const modeElement = item.querySelector('div[mode]');
 
+	if (item.matches(GRID_CARD) || item.matches(EXPLORE_HERO) || item.matches(EXPLORE_ITEM)) {
+		return { mode: TTDB.MODE.GRID, env: TTDB.ENV.APP };
+	}
+	if (!modeElement && item.matches(FEED_CARD) && item.querySelector('[data-e2e="feed-video"]')) {
+		return { mode: TTDB.MODE.FEED, env: TTDB.ENV.APP };
+	}
 	if (modeElement) {
 		currentMode = modeElement.getAttribute('mode');
 		currentEnvironment = TTDB.ENV.APP;
 	} else {
 		// App cards without `div[mode]` (example: "You may like").
-		if (looksLikeAppGridCardWithoutMode(item)) {
+		if (hasGridVideoLink(item)) {
 			currentMode = TTDB.MODE.GRID;
-			currentEnvironment = TTDB.ENV.APP;
-		}
-		else if (isAppFeedSlideshowCard(item)) {
-			currentMode = TTDB.MODE.FEED;
 			currentEnvironment = TTDB.ENV.APP;
 		}
 		else if (isAppBrowserOverlayCard(item)) {
@@ -256,6 +202,18 @@ const findBrowserOverlayRoot = (origin: Element) => {
 };
 
 const normalizeObservedItem = (item: Element) => {
+	// Reattached virtual cards may have changed identity off-tree.
+	if (item.hasAttribute('is-downloadable') && !invalidateStaleCard(item)) return null;
+
+	const hero = item.closest(EXPLORE_HERO);
+	if (hero) return hero.hasAttribute('is-downloadable') ? null : hero;
+	// A wrapped Explore item and its grid cell share a single button.
+	const gridCard = item.closest(GRID_CARD) || item.closest(EXPLORE_ITEM);
+	if (gridCard) {
+		if (gridCard.hasAttribute('is-downloadable') || !hasGridVideoLink(gridCard)) return null;
+		return gridCard;
+	}
+
 	if (item.matches(APP_BROWSER_CONTROL_SELECTOR)) {
 		const browserRoot = findBrowserOverlayRoot(item);
 		if (!browserRoot || browserRoot.hasAttribute('is-downloadable')) {
@@ -356,13 +314,7 @@ const scheduleFlush = () => {
 	setTimeout(() => runFlush(), 250);
 };
 
-export const updatePage = () => {
-	if (pendingRoots.size === 0) return;
-	scheduleFlush();
-};
-
 export const observeApp = (container) => {
-	ensureSetIntervalStartsLoop();
 	anchoredFeed?.disconnect();
 	anchoredFeed = createAnchoredFeedController(container);
 
@@ -373,8 +325,16 @@ export const observeApp = (container) => {
 	TTDB.observers.main = new MutationObserver((mutationsList) => {
 		anchoredFeed?.handleMutations(mutationsList);
 		let hasWork = false;
+		const changedCards = new Set<Element>();
 
 		for (const mutation of mutationsList) {
+			// An article or virtual grid cell can arrive empty. Retry just its
+			// owning card as TikTok adds the player, controls or permalink.
+			if (mutation.attributeName !== 'class' && isElement(mutation.target)) {
+				const card = mutation.target.closest('[is-downloadable]') || mutation.target.closest(CARD);
+				if (card) changedCards.add(card);
+			}
+
 			if (mutation.type === 'childList') {
 				mutation.addedNodes.forEach((node) => {
 					if (shouldQueueNode(node)) {
@@ -385,15 +345,21 @@ export const observeApp = (container) => {
 			}
 
 			if (mutation.type === 'attributes') {
-				if (mutation.target instanceof Element && mutation.target.matches(VIDEO_ITEM_SELECTORS)) {
+				if (mutation.target instanceof Element && !mutation.target.hasAttribute('is-downloadable') && mutation.target.matches(VIDEO_ITEM_SELECTORS)) {
 					queueRoot(mutation.target);
 					hasWork = true;
 				}
 			}
 		}
 
+		for (const card of changedCards) {
+			if (!card.hasAttribute('is-downloadable') || invalidateStaleCard(card)) {
+				queueRoot(card);
+				hasWork = true;
+			}
+		}
+
 		if (hasWork) {
-			TTDB.setInterval(15);
 			scheduleFlush();
 		}
 	});
@@ -402,14 +368,45 @@ export const observeApp = (container) => {
 		childList: true,
 		subtree: true,
 		attributes: true,
-		attributeFilter: ['class', 'mode', 'data-e2e', 'id']
+		attributeFilter: ['class', 'mode', 'data-e2e', 'data-hero-cover', 'id', 'href']
 	});
 
 	queueInitialScan(container);
 	pipe('Watching for DOM changes ...');
 };
 
-export const startUpdateLoop = () => {
-	ensureSetIntervalStartsLoop();
-	ensureUpdateLoopRunning();
+// While waiting for TikTok to mount, watch for inserted roots. Once mounted,
+// only observe direct changes along its ancestor chain for root replacement.
+// Card updates are queued by the app observer and need no polling.
+export const watchApp = () => {
+	let app: Element | null = null;
+	const sync = () => {
+		if (app?.isConnected) return;
+		const next = getAppContainer();
+		if (app) {
+			TTDB.observers.main?.disconnect();
+			anchoredFeed?.disconnect();
+			anchoredFeed = null;
+			pendingRoots.clear();
+		}
+		app = next;
+		if (!app) {
+			watcher.observe(document, { childList: true, subtree: true });
+			return;
+		}
+		watcher.disconnect();
+		for (let node = app.parentNode; node; node = node.parentNode) {
+			watcher.observe(node, { childList: true });
+		}
+		observeApp(app);
+	};
+	const watcher = new MutationObserver(sync);
+	sync();
+	return () => {
+		watcher.disconnect();
+		TTDB.observers.main?.disconnect();
+		anchoredFeed?.disconnect();
+		anchoredFeed = null;
+		pendingRoots.clear();
+	};
 };

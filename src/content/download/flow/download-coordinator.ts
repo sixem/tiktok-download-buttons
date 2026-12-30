@@ -3,16 +3,13 @@
 // This module is intentionally small:
 // - dispatcher for browser runtime branches
 // - shared setup/teardown (toast ID, listener wiring, button state)
-// - immediate blob: URL short-circuit
 
 import { TTDB, UTIL } from '@/content/core/state';
 import {
-	clearButtonLoading,
 	getRuntimeInfo,
 	getStoredSetting,
 	hashString
 } from '@/content/utils';
-import { attemptBlobAnchorDownload } from '@/content/download/execute/blob-anchor';
 import { executeChromiumDownload } from '@/content/download/execute/execute-chromium';
 import { executeFirefoxDownload } from '@/content/download/execute/execute-firefox';
 import {
@@ -37,7 +34,6 @@ export type DownloadContext = {
 type CoordinatorArgs = {
 	url: string;
 	filename: string;
-	buttonElement?: HTMLElement | null;
 	attemptId?: string | number | null;
 	context?: DownloadContext | null;
 	sourceTag: DownloadTag;
@@ -59,7 +55,7 @@ const resolveSubFolder = async () => {
 	if (!(typeof value === 'string' || value instanceof String)) {
 		return '';
 	}
-	return String(value);
+	return String(value).trim();
 };
 
 const ensureCoordinatorDownloadStatusListener = () => {
@@ -71,6 +67,24 @@ const ensureCoordinatorDownloadStatusListener = () => {
 				sourceTag: session.sourceTag || null
 			});
 
+			// A page anchor cannot request a relative path. Retry Chromium
+			// through the downloads API with the folder captured at click time.
+			if (session.retry?.method === 'chromium') {
+				retryPresenter.showRetryingInPageFetch();
+				void executeChromiumDownload({
+					url: session.originalUrl,
+					filename: session.filename,
+					subFolder: session.retry.subFolder,
+					toastId: session.toastId,
+					sourceTag: session.sourceTag,
+					attemptLabel: 'retry',
+					isRetry: true,
+					toastPresenter: retryPresenter,
+					logDownload: TTDB.LOG.ns('download')
+				});
+				return;
+			}
+
 			const chainedTag = formatChainedDownloadTag(session.sourceTag || null, 'BLOB');
 			void executeInPageFetchBlobFallback({
 				url: String(session.originalUrl || ''),
@@ -78,7 +92,6 @@ const ensureCoordinatorDownloadStatusListener = () => {
 				toastPresenter: retryPresenter,
 				toastTag: chainedTag,
 				sourceTag: session.sourceTag || null,
-				probeMode: 'video-content-type',
 				logDownload: TTDB.LOG?.ns?.('download')
 			}).then((started) => {
 				if (!started) {
@@ -114,7 +127,6 @@ const ensureCoordinatorDownloadStatusListener = () => {
 export const startDownload = async ({
 	url,
 	filename,
-	buttonElement = null,
 	attemptId = null,
 	context = null,
 	sourceTag
@@ -126,13 +138,10 @@ export const startDownload = async ({
 		videoKey,
 		attemptId
 	});
-	const runtimeInfo = await getRuntimeInfo();
+	const [runtimeInfo, subFolder] = await Promise.all([getRuntimeInfo(), resolveSubFolder()]);
 	const isBlobUrl = typeof url === 'string' && url.startsWith('blob:');
 
-	let normalizedFilename = UTIL.sanitizeFilename(filename);
-	if (normalizedFilename.length > 250) {
-		normalizedFilename = UTIL.truncateString(normalizedFilename, 250);
-	}
+	const normalizedFilename = UTIL.sanitizeFilename(filename);
 
 	const toastPresenter = createDownloadToastPresenter({
 		toastId,
@@ -153,45 +162,16 @@ export const startDownload = async ({
 
 	toastPresenter.showDownloading();
 
-	try {
-		const subFolder = await resolveSubFolder();
-
-		if (isBlobUrl) {
-			const started = attemptBlobAnchorDownload(url, normalizedFilename || 'video.mp4');
-			logDownload.info(`Attempt ${attemptLabel}: blob anchor ${started ? 'triggered' : 'failed'}`);
-			toastPresenter.showInPageFetchResult({
-				started,
-				tag: sourceTag
-			});
-			return;
-		}
-
-		if (runtimeInfo.isChromium) {
-			await executeChromiumDownload({
-				url,
-				filename: normalizedFilename,
-				subFolder,
-				toastId,
-				sourceTag,
-				attemptLabel,
-				toastPresenter,
-				logDownload
-			});
-			return;
-		}
-
-		await executeFirefoxDownload({
-			url,
-			filename: normalizedFilename,
-			subFolder,
-			pageUrl: context?.pageUrl || null,
-			toastId,
-			sourceTag,
-			attemptLabel,
-			toastPresenter,
-			logDownload
-		});
-	} finally {
-		clearButtonLoading(buttonElement);
-	}
+	const request = {
+		url,
+		filename: normalizedFilename,
+		subFolder,
+		toastId,
+		sourceTag,
+		attemptLabel,
+		toastPresenter,
+		logDownload
+	};
+	if (runtimeInfo.isChromium) return executeChromiumDownload(request);
+	return executeFirefoxDownload({ ...request, pageUrl: context?.pageUrl || null });
 };

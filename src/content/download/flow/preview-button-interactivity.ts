@@ -4,6 +4,7 @@
 // card. For those, we temporarily let pointer events pass through the TTDB button
 // so TikTok's own preview hover behavior can run first.
 
+import { EXPLORE_HERO, EXPLORE_ITEM } from '@/content/item-data/explore';
 import { DOM } from '@/content/core/dom';
 import { DOWNLOAD_HOOK } from '@/content/download/constants';
 import {
@@ -57,14 +58,25 @@ export const ensurePreviewButtonInteractiveWhenReady = ({
 	}
 
 	button.ttdbPreviewReadyPromise = waitForPreview(videoApiId, previewWaitMs)
-		.then((url) => {
-			if (!url) return;
+		.then(() => {
+			// Firefox may expose no resource timing entry at all. After the
+			// hover grace period the API and player paths are still usable.
 			button.ttdbPreviewReady = true;
 			setInteractive(true);
 		})
 		.finally(() => {
 			button.ttdbPreviewReadyPromise = null;
 		});
+};
+
+const captures = new WeakMap<Element, { button: HTMLElement; videoApiId: string; listener: () => void }>();
+
+export const detachPreviewCapture = (container: Element) => {
+	const capture = captures.get(container);
+	if (!capture) return;
+	container.removeEventListener('pointerenter', capture.listener);
+	container.removeEventListener('mouseenter', capture.listener);
+	captures.delete(container);
 };
 
 export const setupPreviewButtonInteractivity = ({
@@ -77,12 +89,18 @@ export const setupPreviewButtonInteractivity = ({
 
 	// Arm a preview-capture window when the user hovers the card. This is where TikTok
 	// typically requests the signed MP4 URL we can later download.
-	const container = button.closest('[is-downloadable]') || button.closest('article');
-	if (!container || container.ttdbPreviewCaptureArmed) return false;
+	const container = button.ttdbItem?.hasAttribute('is-downloadable')
+		? button.ttdbItem : button.closest('[is-downloadable]') || button.closest('article');
+	if (!container) return false;
+	const existing = captures.get(container);
+	if (existing?.button === button && existing.videoApiId === videoApiId) return false;
+	detachPreviewCapture(container);
 
 	// Newer grid-like cards (e.g. "You may like") do not have `[mode]` and frequently
 	// rely on hover previews to expose a usable signed MP4 URL.
-	const isNoModeCard = isGridButton && !container.querySelector('[mode]');
+	const isNoModeCard = isGridButton && !container.matches('[id^="grid-item-container-"]')
+		&& !container.matches(EXPLORE_HERO) && !container.matches(EXPLORE_ITEM)
+		&& !container.querySelector('[mode]');
 	const ensureInteractive = () => {
 		ensurePreviewButtonInteractiveWhenReady({
 			button,
@@ -107,7 +125,7 @@ export const setupPreviewButtonInteractivity = ({
 
 	container.addEventListener('pointerenter', armHoverCapture, { passive: true });
 	container.addEventListener('mouseenter', armHoverCapture, { passive: true });
-	container.ttdbPreviewCaptureArmed = true;
+	captures.set(container, { button, videoApiId, listener: armHoverCapture });
 
 	return true;
 };

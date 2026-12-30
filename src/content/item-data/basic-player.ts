@@ -1,5 +1,5 @@
 // Basic player extraction for the standalone player layout.
-import { EXPR } from '@/content/core/state';
+import { getTikTokPostDetails } from '@/content/download/filename';
 import { extractDescriptionText, getTextContent, getUserFromProfileLink } from '@/content/item-data/extraction-helpers';
 
 const BASIC_PLAYER_SELECTORS = {
@@ -48,13 +48,11 @@ export const extractBasicPlayerData = (data) => {
 		}
 	}
 
-	const matches = EXPR.vanillaVideoUrl(window.location.href);
-
-	if (matches) {
-		const [, user, videoId] = matches;
-
-		videoData.videoApiId = videoId;
-		videoData.user = user;
+	const post = getTikTokPostDetails(window.location.pathname);
+	if (post) {
+		videoData.videoApiId = post.id;
+		videoData.user = post.user;
+		videoData.pageUrl = post.pageUrl;
 	}
 
 	return videoData;

@@ -27,10 +27,16 @@ a.ttdb__button_grid > span
     width: 18px;
 }
 
-a.ttdb__button_grid:where(:not(.loading)) > span::after
+a.ttdb__button_grid > span > svg.ttdb__button_grid-icon
 {
-    content: '\01F853';
-    font-size: 16px !important;
+    width: 18px;
+    height: 18px;
+    vertical-align: middle;
+}
+
+a.ttdb__button_grid.loading > span > svg.ttdb__button_grid-icon
+{
+    display: none;
 }
 
 a.ttdb__button_grid:where(.loading) > span::after
@@ -44,4 +50,17 @@ a.ttdb__button_grid:where(:hover)
     background-color: $ttdb-grid-bg-hover;
     color: #00ff80 !important;
     text-decoration: none !important;
+}
+
+// Explore lays out the featured cover and its caption as grid siblings.
+[data-e2e^="explore-hero-card-"][is-downloadable]
+{
+    position: relative;
+}
+
+[data-e2e^="explore-hero-card-"] > a.ttdb__button_grid
+{
+    top: 8px;
+    right: 8px;
+    z-index: 3;
 }

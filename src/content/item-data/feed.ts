@@ -7,7 +7,15 @@ const FEED_USER_SELECTORS = {
 	__next: 'h3.author-uniqueId'
 };
 
-const PROFILE_LINK_SELECTOR = 'a[href^="/@"]';
+export const getFeedAuthor = (container: Element) => {
+	const avatar = container.querySelector('a[data-e2e="video-author-avatar"][href]');
+	if (avatar) return getUserFromProfileLink(avatar);
+	for (const link of container.querySelectorAll('a[href^="/@"]')) {
+		if (link.closest('[data-e2e="video-desc"], [data-e2e="browse-video-desc"]')) continue;
+		return getUserFromProfileLink(link);
+	}
+	return null;
+};
 
 export const extractFeedData = (data) => {
 	const videoData: any = {};
@@ -16,23 +24,12 @@ export const extractFeedData = (data) => {
 
 	const itemUser = selectFirst(data.container, FEED_USER_SELECTORS);
 
-	if (itemUser) {
-		videoData.user = getTextContent(itemUser);
-	} else {
-		const profileLink = data.container.querySelector(PROFILE_LINK_SELECTOR);
-		const userFromLink = getUserFromProfileLink(profileLink);
-
-		if (userFromLink) {
-			videoData.user = userFromLink;
-		}
-	}
+	videoData.user = getFeedAuthor(data.container) || getTextContent(itemUser);
 
 	// Grab the canonical video ID when a link is available inside the feed item.
 	const shareData = findVideoUrls(data.container);
 	if (shareData) {
-		if (!videoData.user) {
-			videoData.user = shareData.username;
-		}
+		videoData.user = shareData.username;
 		videoData.videoApiId = shareData.videoId;
 		videoData.pageUrl = `https://www.tiktok.com/@${shareData.username}/video/${shareData.videoId}`;
 	}

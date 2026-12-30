@@ -4,12 +4,11 @@
 import { TTDB } from '@/content/core/state';
 import { downloadHook } from '@/content/download/flow/download-hook';
 import { itemData } from '@/content/items/data-registry';
-import { extractFeedVideoId } from '@/content/modes/feed';
+import { extractFeedVideoId, findFeedActionBar } from '@/content/modes/feed';
 import { createButton } from '@/content/ui/buttons';
 
 const COLUMN_SELECTOR = '[data-e2e="anchoring-player-column"]';
 const HOST_SELECTOR = '[data-e2e="anchoring-chrome-host"]';
-const RAIL_SELECTOR = 'section[class*="-SectionActionBarContainer"]';
 const ARTICLE_SELECTOR = 'article[id^="one-column-item-"], article[data-e2e="recommend-list-item-container"]';
 const ACTIVE_VIDEO_ATTRIBUTE = 'data-ttdb-anchored-video-id';
 
@@ -61,7 +60,7 @@ export const createAnchoredFeedController = (app: Element) => {
 		frame = null;
 		column = app.querySelector(COLUMN_SELECTOR);
 		const host = column?.querySelector(HOST_SELECTOR);
-		const rail = host?.querySelector(RAIL_SELECTOR);
+		const rail = host && findFeedActionBar(host);
 		const article = column && host ? getActiveAnchoredArticle(column, host) : null;
 		const videoId = article ? extractFeedVideoId(article) : null;
 
@@ -81,9 +80,6 @@ export const createAnchoredFeedController = (app: Element) => {
 		videoData.videoApiId = videoId;
 		const button = createButton.FEED();
 		button.classList.add('ttdb__button_feed--anchored');
-		button.setAttribute('aria-label', 'Download video');
-		button.setAttribute('role', 'button');
-		button.tabIndex = 0;
 		button.ttdbItem = article;
 		const originalUser = videoData.user;
 		const originalPageUrl = videoData.pageUrl;
@@ -109,7 +105,7 @@ export const createAnchoredFeedController = (app: Element) => {
 		// Never allow a stale button to download the previously visible video.
 		button.addEventListener('click', (event) => {
 			if (!playerColumn.isConnected || !host.isConnected || getActiveAnchoredArticle(playerColumn, host) !== article || extractFeedVideoId(article) !== videoId
-				|| host.querySelector(RAIL_SELECTOR) !== rail || button.parentElement !== rail) {
+				|| findFeedActionBar(host) !== rail || button.parentElement !== rail) {
 				event.preventDefault();
 				event.stopImmediatePropagation();
 				schedule();
@@ -118,11 +114,6 @@ export const createAnchoredFeedController = (app: Element) => {
 			// The creator metadata can finish rendering after the player itself.
 			syncAuthor();
 		}, true);
-		button.addEventListener('keydown', (event) => {
-			if (event.key !== 'Enter' && event.key !== ' ') return;
-			event.preventDefault();
-			button.click();
-		});
 		void downloadHook(button, videoData);
 		article.setAttribute(ACTIVE_VIDEO_ATTRIBUTE, videoId);
 		button.style.opacity = '1';

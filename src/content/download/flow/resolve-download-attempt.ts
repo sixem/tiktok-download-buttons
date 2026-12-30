@@ -8,7 +8,8 @@
 
 import { getWebApiData } from '@/content/api/web-detail';
 import { getItemDetailApiData } from '@/content/api/item-detail';
-import { isBlobUrl, isHttpUrl } from '@/content/utils';
+import { isUsableVideoUrl } from '@/content/extractors/media-identity';
+import { isBlobUrl } from '@/content/utils';
 import { getFileNameTemplate } from '@/content/download/filename';
 
 export type DownloadAttemptSource =
@@ -52,7 +53,7 @@ export type ResolveDownloadAttemptResult = {
 	blockedReason: 'firefox-blob' | null;
 };
 
-const getWebVideoUrl = (webData: any) => {
+const getWebVideoUrl = (webData: any, apiId: string | null) => {
 	const video = webData?.video ? webData.video : null;
 	if (!video) return null;
 
@@ -67,12 +68,28 @@ const getWebVideoUrl = (webData: any) => {
 		const values = typeof candidate === 'string' ? [candidate]
 			: Array.isArray(candidate) ? candidate
 			: candidate?.urlList || candidate?.url_list || [];
+		if (!Array.isArray(values)) continue;
 		for (const value of values) {
-			if (typeof value === 'string' && isHttpUrl(value)) return value;
+			if (isUsableVideoUrl(value, apiId)) return value;
 		}
 	}
 
 	return null;
+};
+
+// A media retry may return a URL without the metadata from the first response.
+// Preserve populated fields, including author handles returned as plain strings.
+const mergeMetadata = (previous, incoming) => {
+	if (!incoming || typeof incoming !== 'object') return previous;
+	if (!previous) return incoming;
+	const populated = (data) => Object.fromEntries(Object.entries(data).filter(([, value]) =>
+		value != null && (typeof value !== 'string' || value.trim())));
+	const author = (data) => typeof data.author === 'string' ? { uniqueId: data.author } : data.author;
+	return {
+		...previous,
+		...populated(incoming),
+		author: { ...author(previous), ...populated(author(incoming) || {}) }
+	};
 };
 
 // Resolve URL and metadata from API sources when needed.
@@ -87,6 +104,7 @@ const resolveApiSource = async ({
 	apiId: string | null;
 	pageUrl: string | null;
 }): Promise<ApiResolution> => {
+	let metadata: any = null;
 	try {
 		const webData = await getWebApiData({
 			...videoData,
@@ -95,7 +113,8 @@ const resolveApiSource = async ({
 				pageUrl
 			}
 		});
-		const webVideoUrl = getWebVideoUrl(webData);
+		if (webData && typeof webData === 'object') metadata = webData;
+		const webVideoUrl = getWebVideoUrl(webData, apiId);
 		if (webVideoUrl) {
 			return {
 				videoUrl: webVideoUrl,
@@ -109,9 +128,10 @@ const resolveApiSource = async ({
 	if (apiId) {
 		try {
 			const itemDetailData = await getItemDetailApiData(apiId);
-			const itemDetailUrl = getWebVideoUrl(itemDetailData);
+			metadata = mergeMetadata(metadata, itemDetailData);
+			const itemDetailUrl = getWebVideoUrl(itemDetailData, apiId);
 			if (itemDetailUrl) {
-				return { videoUrl: itemDetailUrl, source: 'item-detail-api', apiData: itemDetailData };
+				return { videoUrl: itemDetailUrl, source: 'item-detail-api', apiData: metadata };
 			}
 		} catch (_) {
 			// Fall through to unresolved result.
@@ -121,7 +141,7 @@ const resolveApiSource = async ({
 	return {
 		videoUrl: null,
 		source: null,
-		apiData: null
+		apiData: metadata
 	};
 };
 
@@ -148,50 +168,48 @@ export const resolveDownloadAttempt = async ({
 	attrs,
 	env,
 	nameTemplate,
-	candidates
+	candidates,
+	previousMetadata = null
 }: {
+	previousMetadata?: unknown;
 	videoData: any;
 	attrs: DownloadAttemptAttrs;
 	env: DownloadAttemptEnv;
 	nameTemplate: string | false;
 	candidates: DownloadAttemptCandidates;
 }): Promise<ResolveDownloadAttemptResult> => {
-	const apiResolution = await resolveApiSource({
-		videoData,
-		apiId: attrs.apiId,
-		pageUrl: attrs.pageUrl
-	});
-
 	const domUrl = candidates.domVideoUrl || null;
 	const domIsBlob = isBlobUrl(domUrl);
-	const domIsHttp = isHttpUrl(domUrl);
+	const getPreview = () => [candidates.previewCachedUrl, candidates.previewWaitedUrl]
+		.find(url => isUsableVideoUrl(url, attrs.apiId));
+
+	// The first pass already tried both endpoints. If hover supplied a usable
+	// source, keep the original metadata and avoid a second round of requests.
+	const apiResolution = candidates.previewWaitAttempted && (isUsableVideoUrl(domUrl, attrs.apiId) || getPreview())
+		? null
+		: await resolveApiSource({ videoData, apiId: attrs.apiId, pageUrl: attrs.pageUrl });
 
 	let videoUrl: string | null = null;
 	let source: DownloadAttemptSource = null;
 	let needsPreviewWait = false;
 	let blockedReason: 'firefox-blob' | null = null;
 
-	if (apiResolution.videoUrl) {
+	if (apiResolution?.videoUrl) {
 		videoUrl = apiResolution.videoUrl;
 		source = apiResolution.source;
-	} else if (domIsHttp) {
+	} else if (isUsableVideoUrl(domUrl, attrs.apiId)) {
 		videoUrl = domUrl;
 		source = 'dom';
 	}
 
-	if (!videoUrl && candidates.previewCachedUrl) {
-		videoUrl = candidates.previewCachedUrl;
+	const preview = !videoUrl && getPreview();
+	if (preview) {
+		videoUrl = preview;
 		source = 'preview-cache';
 	}
 
-	// Preview wait is a caller-managed UX step. The pipeline only signals whether it should run.
-	if (!videoUrl && attrs.apiId && !candidates.previewCachedUrl && !candidates.previewWaitAttempted) {
+	if (!videoUrl && attrs.apiId && !candidates.previewWaitAttempted) {
 		needsPreviewWait = true;
-	}
-
-	if (!videoUrl && candidates.previewWaitedUrl) {
-		videoUrl = candidates.previewWaitedUrl;
-		source = 'preview-cache';
 	}
 
 	if (!videoUrl && !needsPreviewWait && domIsBlob) {
@@ -203,18 +221,19 @@ export const resolveDownloadAttempt = async ({
 		}
 	}
 
+	const apiData = mergeMetadata(previousMetadata, apiResolution?.apiData);
 	const filename = resolveFilename({
 		defaultFilename: attrs.filename,
 		nameTemplate,
 		videoData,
-		apiData: apiResolution.apiData
+		apiData
 	});
 
 	return {
 		videoUrl,
 		source,
 		filename: filename || attrs.filename,
-		apiData: apiResolution.apiData,
+		apiData,
 		needsPreviewWait,
 		blockedReason
 	};

@@ -101,8 +101,28 @@ describe('resolveDownloadAttempt', () => {
 		expect(result.videoUrl).toBe('https://cdn.example.com/item.mp4');
 	});
 
-	it('skips malformed API URL candidates and uses a later valid URL', async () => {
-		mocks.getWebApiDataMock.mockResolvedValue({ video: { playAddr: ['', 'https://cdn.example.com/valid.mp4'] } });
+	it('keeps verified metadata for naming when the video URL comes from the page', async () => {
+		const metadata = { author: { uniqueId: 'creator' }, desc: 'A caption' };
+		mocks.getWebApiDataMock.mockResolvedValue(metadata);
+		mocks.getItemDetailApiDataMock.mockRejectedValue(new Error('unavailable'));
+		mocks.getFileNameTemplateMock.mockReturnValue('creator - A caption.mp4');
+		const videoData = { user: 'creator' };
+		const result = await resolveDownloadAttempt({
+			videoData, attrs: { filename: 'fallback.mp4', apiId: '123', url: null, pageUrl: null },
+			env: { chromium: true }, nameTemplate: '{uploader} - {desc}',
+			candidates: { domVideoUrl: 'https://cdn.example.com/video.mp4', previewCachedUrl: null, previewWaitedUrl: null, previewWaitAttempted: false }
+		});
+		expect(result.source).toBe('dom');
+		expect(mocks.getFileNameTemplateMock).toHaveBeenCalledWith(videoData, metadata, '{uploader} - {desc}');
+		expect(result.filename).toBe('creator - A caption.mp4');
+	});
+
+	it('skips malformed, expired and mismatched API URLs and uses a later valid URL', async () => {
+		mocks.getWebApiDataMock.mockResolvedValue({ video: {
+			playAddr: { urlList: { broken: true } },
+			downloadAddr: ['', 'https://', 'https://cdn.example.com/clip.mp4?expire=1',
+				'https://cdn.example.com/clip.mp4?item_id=456', 'https://cdn.example.com/valid.mp4']
+		} });
 		const result = await resolveDownloadAttempt({
 			videoData: {}, attrs: { filename: 'video.mp4', apiId: '123', url: null, pageUrl: null },
 			env: { chromium: true }, nameTemplate: false,
@@ -245,5 +265,35 @@ describe('resolveDownloadAttempt', () => {
 
 		expect(mocks.getFileNameTemplateMock).toHaveBeenCalled();
 		expect(result.filename).toBe('templated-name.mp4');
+	});
+
+	it('uses a newly captured preview with the first lookup’s metadata without another network round trip', async () => {
+		const previousMetadata = { author: 'creator', desc: 'Caption' };
+		const preview = 'https://cdn.example.com/preview.mp4?item_id=123';
+		const result = await resolveDownloadAttempt({
+			previousMetadata, videoData: {}, attrs: { filename: '123.mp4', apiId: '123', url: null, pageUrl: null },
+			env: { chromium: false }, nameTemplate: '{uploader} - {desc}',
+			candidates: { domVideoUrl: 'blob:video', previewCachedUrl: null, previewWaitedUrl: preview, previewWaitAttempted: true }
+		});
+		expect(result).toMatchObject({ videoUrl: preview, source: 'preview-cache', needsPreviewWait: false });
+		expect(mocks.getFileNameTemplateMock).toHaveBeenCalledWith({}, previousMetadata, '{uploader} - {desc}');
+		expect(mocks.getWebApiDataMock).not.toHaveBeenCalled();
+		expect(mocks.getItemDetailApiDataMock).not.toHaveBeenCalled();
+	});
+
+	it('retains creator and caption when the retry supplies only a media URL', async () => {
+		mocks.getWebApiDataMock.mockResolvedValue({ author: { uniqueId: '' }, desc: null });
+		mocks.getItemDetailApiDataMock.mockResolvedValue({
+			video: { playAddr: 'https://cdn.example.com/item.mp4' }, desc: '  '
+		});
+		await resolveDownloadAttempt({
+			previousMetadata: { author: 'creator', desc: 'Original caption' },
+			videoData: {}, attrs: { filename: '123.mp4', apiId: '123', url: null, pageUrl: null },
+			env: { chromium: false }, nameTemplate: '{uploader} - {desc}',
+			candidates: { domVideoUrl: null, previewCachedUrl: null, previewWaitedUrl: null, previewWaitAttempted: true }
+		});
+		expect(mocks.getFileNameTemplateMock).toHaveBeenCalledWith({}, expect.objectContaining({
+			author: { uniqueId: 'creator' }, desc: 'Original caption'
+		}), '{uploader} - {desc}');
 	});
 });

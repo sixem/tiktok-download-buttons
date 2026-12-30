@@ -1,4 +1,4 @@
-import { TTDB } from '@/content/core/state';
+import { fetchMetadata } from '@/content/api/fetch-metadata';
 import { pipe } from '@/content/core/logging';
 import { parseRehydrationData, extractWebappDetail, extractMetaVideoInfo } from '@/content/extractors/rehydration';
 import { normalizeUrl } from '@/content/utils';
@@ -181,10 +181,8 @@ export const getWebApiData = (videoData) => {
 				? `https://www.tiktok.com/@${videoData.user}/video/${videoId}`
 				: `https://www.tiktok.com/video/${videoId}`);
 
-		fetch(reqUrl, TTDB.headers).then(async (res) => {
-			if (!res.ok) throw new Error(`Video page HTTP ${res.status}`);
-			return { body: await res.text(), responseUrl: res.url || reqUrl };
-		}).then(({ body, responseUrl }) => {
+		fetchMetadata(reqUrl, 'Video page').then(({ body, response }) => {
+			const responseUrl = response.url || reqUrl;
 			const webDocument = (new DOMParser()).parseFromString(body, 'text/html');
 			const UD = parseRehydrationData(webDocument);
 			const { status, webappDetail } = extractWebappDetail(UD, videoId);

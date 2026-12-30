@@ -7,18 +7,12 @@ declare global {
 	interface HTMLElement {
 		ttdbVideoData?: import('./item-data').ItemVideoData;
 		ttdbItem?: Element | null;
-		ttIsProcessed?: boolean;
 		ttIsInitialized?: boolean;
 		ttHasSlideshowPickerLauncher?: boolean;
 		ttdbPreviewReady?: boolean;
 		ttdbInteractivityManaged?: boolean;
 		hasListener?: boolean;
 		ttdbPreviewReadyPromise?: Promise<unknown> | null;
-	}
-
-	interface Element {
-		ttdbAwaitVideoDataTimerId?: number | null;
-		ttdbPreviewCaptureArmed?: boolean;
 	}
 }
 

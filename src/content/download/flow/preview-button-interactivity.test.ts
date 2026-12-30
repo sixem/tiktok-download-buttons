@@ -43,6 +43,17 @@ describe('ensurePreviewButtonInteractiveWhenReady', () => {
 		expect(waitForPreview).not.toHaveBeenCalled();
 	});
 
+	it('enables the API and player paths even when Firefox exposes no preview timing', async () => {
+		const button = createButtonState();
+		const setInteractive = vi.fn();
+		ensurePreviewButtonInteractiveWhenReady({
+			button, videoApiId: '123', isNoModeCard: true, setInteractive,
+			getCachedPreview: () => null, waitForPreview: async () => null
+		});
+		await button.ttdbPreviewReadyPromise;
+		expect(setInteractive).toHaveBeenCalledExactlyOnceWith(true);
+	});
+
 	it('waits once for a preview URL and clears the pending promise afterwards', async () => {
 		const button = createButtonState();
 		const setInteractive = vi.fn();

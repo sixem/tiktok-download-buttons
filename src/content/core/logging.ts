@@ -14,6 +14,9 @@ export const setupLogging = () => {
 	const getMethod = (level) => (console?.[level] ? level : 'log');
 
 	const write = (level, namespace, ...args) => {
+		// Routine diagnostics can include signed media URLs and author data.
+		// Keep them out of the console unless debugging was explicitly enabled.
+		if (level !== 'warn' && level !== 'error' && !TTDB.debug?.verbose && namespace !== 'preview-cache') return;
 		const method = getMethod(level);
 		const ns     = namespace ? String(namespace) : 'core';
 		const label  = `%cTTDB%c %c${ns}%c`;
