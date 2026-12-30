@@ -178,42 +178,38 @@ export const resolveDownloadAttempt = async ({
 	nameTemplate: string | false;
 	candidates: DownloadAttemptCandidates;
 }): Promise<ResolveDownloadAttemptResult> => {
-	const apiResolution = await resolveApiSource({
-		videoData,
-		apiId: attrs.apiId,
-		pageUrl: attrs.pageUrl
-	});
-
 	const domUrl = candidates.domVideoUrl || null;
 	const domIsBlob = isBlobUrl(domUrl);
-	const domIsHttp = isUsableVideoUrl(domUrl, attrs.apiId);
+	const getPreview = () => [candidates.previewCachedUrl, candidates.previewWaitedUrl]
+		.find(url => isUsableVideoUrl(url, attrs.apiId));
+
+	// The first pass already tried both endpoints. If hover supplied a usable
+	// source, keep the original metadata and avoid a second round of requests.
+	const apiResolution = candidates.previewWaitAttempted && (isUsableVideoUrl(domUrl, attrs.apiId) || getPreview())
+		? null
+		: await resolveApiSource({ videoData, apiId: attrs.apiId, pageUrl: attrs.pageUrl });
 
 	let videoUrl: string | null = null;
 	let source: DownloadAttemptSource = null;
 	let needsPreviewWait = false;
 	let blockedReason: 'firefox-blob' | null = null;
 
-	if (apiResolution.videoUrl) {
+	if (apiResolution?.videoUrl) {
 		videoUrl = apiResolution.videoUrl;
 		source = apiResolution.source;
-	} else if (domIsHttp) {
+	} else if (isUsableVideoUrl(domUrl, attrs.apiId)) {
 		videoUrl = domUrl;
 		source = 'dom';
 	}
 
-	if (!videoUrl && isUsableVideoUrl(candidates.previewCachedUrl, attrs.apiId)) {
-		videoUrl = candidates.previewCachedUrl;
+	const preview = !videoUrl && getPreview();
+	if (preview) {
+		videoUrl = preview;
 		source = 'preview-cache';
 	}
 
-	// Preview wait is a caller-managed UX step. The pipeline only signals whether it should run.
 	if (!videoUrl && attrs.apiId && !candidates.previewWaitAttempted) {
 		needsPreviewWait = true;
-	}
-
-	if (!videoUrl && isUsableVideoUrl(candidates.previewWaitedUrl, attrs.apiId)) {
-		videoUrl = candidates.previewWaitedUrl;
-		source = 'preview-cache';
 	}
 
 	if (!videoUrl && !needsPreviewWait && domIsBlob) {
@@ -225,7 +221,7 @@ export const resolveDownloadAttempt = async ({
 		}
 	}
 
-	const apiData = mergeMetadata(previousMetadata, apiResolution.apiData);
+	const apiData = mergeMetadata(previousMetadata, apiResolution?.apiData);
 	const filename = resolveFilename({
 		defaultFilename: attrs.filename,
 		nameTemplate,

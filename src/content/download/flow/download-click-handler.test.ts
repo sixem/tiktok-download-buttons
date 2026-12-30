@@ -26,6 +26,8 @@ vi.mock('@/content/download/flow/resolve-download-attempt', () => ({
 	resolveDownloadAttempt: mocks.resolveDownloadAttempt
 }));
 
+import { bindCardButton } from '@/content/modes/shared/card-binding';
+import { waitForPreviewUrl } from '@/content/download/state/preview-url-cache';
 import { TTDB, SPLASH } from '@/content/core/state';
 import { createDownloadClickHandler } from '@/content/download/flow/download-click-handler';
 
@@ -114,6 +116,37 @@ describe('download click handling', () => {
 			nameTemplate: '{uploader} - {desc}',
 			videoData: expect.objectContaining({ user: 'creator', description: 'Late caption' })
 		}));
+	});
+
+	it.each([true, false])('only reads late player data when the clicked post is still current (%s)', async (current) => {
+		TTDB.LOG = { ns: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) } as any;
+		SPLASH.message = vi.fn();
+		SPLASH.dismiss = vi.fn();
+		const card = document.createElement('div');
+		const button = document.createElement('a');
+		button.setAttribute('video-id', '111');
+		card.append(button);
+		document.body.append(card);
+		let samePost = true;
+		bindCardButton(card, button, () => samePost);
+		try {
+			mocks.getStoredSetting.mockResolvedValue(null);
+			mocks.resolveDownloadAttempt.mockResolvedValueOnce({ needsPreviewWait: true }).mockResolvedValueOnce({});
+			vi.mocked(waitForPreviewUrl).mockImplementationOnce(async () => {
+				samePost = current;
+				card.insertAdjacentHTML('beforeend', '<video src="https://cdn.example.com/late.mp4"></video>');
+				return null;
+			});
+			const click = createDownloadClickHandler(button, { id: '111', videoApiId: '111', user: 'creator', url: null });
+			await click(new MouseEvent('click'));
+			expect(mocks.resolveDownloadAttempt).toHaveBeenLastCalledWith(expect.objectContaining({
+				candidates: expect.objectContaining({
+					domVideoUrl: current ? 'https://cdn.example.com/late.mp4' : null, previewWaitAttempted: true
+				})
+			}));
+		} finally {
+			card.remove();
+		}
 	});
 
 	it('blocks repeated clicks until the browser responds and recovers from a failed start', async () => {

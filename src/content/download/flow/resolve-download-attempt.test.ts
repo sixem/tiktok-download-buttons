@@ -267,6 +267,20 @@ describe('resolveDownloadAttempt', () => {
 		expect(result.filename).toBe('templated-name.mp4');
 	});
 
+	it('uses a newly captured preview with the first lookup’s metadata without another network round trip', async () => {
+		const previousMetadata = { author: 'creator', desc: 'Caption' };
+		const preview = 'https://cdn.example.com/preview.mp4?item_id=123';
+		const result = await resolveDownloadAttempt({
+			previousMetadata, videoData: {}, attrs: { filename: '123.mp4', apiId: '123', url: null, pageUrl: null },
+			env: { chromium: false }, nameTemplate: '{uploader} - {desc}',
+			candidates: { domVideoUrl: 'blob:video', previewCachedUrl: null, previewWaitedUrl: preview, previewWaitAttempted: true }
+		});
+		expect(result).toMatchObject({ videoUrl: preview, source: 'preview-cache', needsPreviewWait: false });
+		expect(mocks.getFileNameTemplateMock).toHaveBeenCalledWith({}, previousMetadata, '{uploader} - {desc}');
+		expect(mocks.getWebApiDataMock).not.toHaveBeenCalled();
+		expect(mocks.getItemDetailApiDataMock).not.toHaveBeenCalled();
+	});
+
 	it('retains creator and caption when the retry supplies only a media URL', async () => {
 		mocks.getWebApiDataMock.mockResolvedValue({ author: { uniqueId: '' }, desc: null });
 		mocks.getItemDetailApiDataMock.mockResolvedValue({

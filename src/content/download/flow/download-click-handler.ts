@@ -16,6 +16,7 @@ import {
 import { DOWNLOAD_HOOK } from '@/content/download/constants';
 import { DEFAULT_NAMING_TEMPLATE } from '@/content/download/filename';
 import { startDownload } from '@/content/download/flow/download-coordinator';
+import { isCurrentCardButton } from '@/content/modes/shared/card-binding';
 import { getGridCaption } from '@/content/item-data/grid';
 import { getFeedAuthor } from '@/content/item-data/feed';
 import { extractDescriptionText } from '@/content/item-data/extraction-helpers';
@@ -221,6 +222,15 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 				attemptLabel
 			});
 
+			// Firefox may mount a player on hover without exposing resource
+			// timing. Only re-read a card still bound to the original post.
+			const lateMedia = card && isCurrentCardButton(card, button)
+				&& button.getAttribute('video-id') === attrs.apiId ? getButtonMedia(button) : null;
+			if (lateMedia) {
+				videoData.user ||= lateMedia.user;
+				videoData.description ??= lateMedia.description;
+			}
+
 			resolution = await resolveDownloadAttempt({
 				previousMetadata: resolution.apiData,
 				videoData,
@@ -230,7 +240,7 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 				},
 				nameTemplate,
 				candidates: {
-					domVideoUrl,
+					domVideoUrl: lateMedia?.url || domVideoUrl,
 					previewCachedUrl: getCachedPreviewUrl(attrs.apiId),
 					previewWaitedUrl: waitedPreviewUrl,
 					previewWaitAttempted: true

@@ -4,6 +4,11 @@ import { detachPreviewCapture } from '@/content/download/flow/preview-button-int
 
 const bindings = new WeakMap<Element, { button: HTMLElement; current: () => boolean }>();
 
+export const isCurrentCardButton = (card: Element, button: HTMLElement) => {
+	const binding = bindings.get(card);
+	return binding?.button === button && card.isConnected && card.contains(button) && binding.current();
+};
+
 export const bindCardButton = (card: Element, button: HTMLElement, current: () => boolean) => {
 	bindings.set(card, { button, current });
 	card.setAttribute('is-downloadable', 'true');
@@ -14,7 +19,7 @@ export const bindCardButton = (card: Element, button: HTMLElement, current: () =
 
 	// A click can arrive in the same task as the DOM change, before observers run.
 	button.addEventListener('click', (event) => {
-		if (card.isConnected && card.contains(button) && current()) return;
+		if (isCurrentCardButton(card, button)) return;
 		event.preventDefault();
 		event.stopImmediatePropagation();
 	}, true);
