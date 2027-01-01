@@ -70,7 +70,7 @@ describe('download toast lifecycle', () => {
 		expect(toast.textContent).toContain('Paused');
 		expect(toast.textContent).not.toContain('MB/s');
 		video.onNativeUpdate({ ...update, stalled: true }, false);
-		expect(toast.textContent).toContain('Download stalled');
+		expect(toast.textContent).toContain('Stalled');
 		expect(toast.querySelector('.toast__retry')).not.toBeNull();
 		video.onNativeUpdate({ ...update, saving: true }, false);
 		expect(toast.textContent).toContain('Saving');
@@ -206,7 +206,7 @@ describe('download toast lifecycle', () => {
 		status({ task: 'downloadStatus', itemId: 2, state: 'error', error: 'RETRY_STALLED' });
 		await vi.advanceTimersByTimeAsync(10);
 		expect(requests[3]).toEqual(requests[1]);
-		expect(toast.textContent).toContain('1/2 completed');
+		expect(toast.textContent).toContain('1/2 images');
 		expect(toast.querySelector('.toast__retry')).toBeNull();
 		status({ task: 'downloadStatus', itemId: 3, state: 'complete' });
 		expect(toast.textContent).toContain('2/2 completed');

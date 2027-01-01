@@ -14,13 +14,13 @@ export const renderProgressToast = (batch: BatchSession) => {
 	const done = getDoneCount(batch);
 	const idle = batch.phases.size > 0 && batch.phases.size === batch.pendingItemIds.size;
 	const paused = idle && [...batch.phases.values()].every(phase => phase === 'paused');
-	const title = paused ? 'Paused' : idle && batch.launchComplete ? 'Saving' : 'Downloading images';
+	const title = paused ? 'Paused' : idle && batch.launchComplete ? 'Saving' : 'Downloading';
 	const stats = batch.stats;
 	const meta = !stalled.length && !idle && stats
 		? stats.meter.update(stats.bytes, undefined, done, batch.total) : '';
 	SPLASH.message({
-		title: stalled.length ? 'Image download stalled' : title,
-		detail: `${batch.completed}/${batch.total} completed`,
+		title: stalled.length ? 'Images stalled' : title,
+		detail: `${batch.completed}/${batch.total} images`,
 		meta: meta || (batch.failed ? `Failed: ${batch.failed}` : null)
 	}, {
 		id: batch.toastId,

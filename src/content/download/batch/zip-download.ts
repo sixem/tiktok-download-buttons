@@ -1,4 +1,5 @@
 import { getRuntimeInfo, getStoredSetting, normalizeAssetList, sendRuntimeMessage } from '@/content/utils';
+import { readPostTime, slideshowPostId, slideshowPostTime } from '@/content/slideshow/post-time';
 import { ensureDownloadStatusListener, registerPendingDownloadSession } from '@/content/download/state/session-store';
 import { createDownloadToastPresenter } from '@/content/download/ui/toast-presenter';
 import type { DownloadImageBatchArgs, DownloadStartResponse } from '@/types';
@@ -22,8 +23,12 @@ export const downloadSlideshowZip = async ({ assets, postId, subFolder }: Downlo
 	const { signal } = presenter;
 	ensureDownloadStatusListener();
 
+	const id = slideshowPostId(postId, slides);
+	let modified = slideshowPostTime(id);
 	const build = async () => {
-		const resolve = createImageResolver(postId);
+		const resolve = createImageResolver(postId, time => {
+			if (id) modified = readPostTime(time) ?? modified;
+		});
 		const zip = createImageZip(slides.length);
 		let bytes = 0;
 		presenter.showArchive(0, slides.length, 0);
@@ -48,7 +53,7 @@ export const downloadSlideshowZip = async ({ assets, postId, subFolder }: Downlo
 			bytes += image.size;
 			presenter.showArchive(index + 1, slides.length, bytes);
 		}
-		return zip.finish();
+		return zip.finish(modified);
 	};
 
 	const run = async (): Promise<void> => {

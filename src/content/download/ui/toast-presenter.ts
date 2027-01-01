@@ -90,7 +90,7 @@ export const createDownloadToastPresenter = ({
 	};
 	const showDownloading = (progress?: number) => active('Downloading', progress, stats);
 	const showStalled = (onRetry: () => Promise<unknown>, progress?: number, running = false) => SPLASH.message({
-		title: 'Download stalled',
+		title: 'Stalled',
 		detail: displayName
 	}, {
 		id: toastId, state: 2, hideMeta: true, sticky: running, duration: 60_000,

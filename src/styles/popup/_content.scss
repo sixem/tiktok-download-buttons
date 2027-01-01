@@ -89,7 +89,7 @@
     min-width: 0;
     padding: 0.375rem 0.625rem;
     border-radius: 0.25rem;
-    border: 0.0625rem solid rgba(255, 255, 255, 0.08);
+    border: 2px solid rgba(255, 255, 255, 0.08);
     background: rgba(255, 255, 255, 0.04);
     color: var(--popup-text);
     text-decoration: none;
@@ -141,7 +141,7 @@
 input[type='text'] {
     width: 100%;
     border-radius: 3px;
-    border: 0.0625rem solid rgba(255, 255, 255, 0.08);
+    border: 2px solid rgba(255, 255, 255, 0.08);
     background: var(--popup-panel-2);
     color: var(--popup-text);
     padding: 0.375rem 0.5rem;

@@ -64,7 +64,7 @@ const findVideoStructById = (root, videoId, seen = new Set()) => {
 	if (seen.has(root)) return null;
 	seen.add(root);
 
-	if (root.video && matchesPostId(root, videoId)) return root;
+	if ((root.video || root.imagePost) && matchesPostId(root, videoId)) return root;
 	if (root.itemStruct && matchesPostId(root.itemStruct, videoId)) return root.itemStruct;
 
 	const values = Array.isArray(root) ? root : Object.values(root);

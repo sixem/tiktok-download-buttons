@@ -133,7 +133,7 @@ describe('Chromium download destinations', () => {
 		await vi.advanceTimersByTimeAsync(61_000);
 		await pending;
 		const [message, options] = vi.mocked(SPLASH.message).mock.lastCall;
-		expect(message).toMatchObject({ title: 'Download stalled' });
+		expect(message).toMatchObject({ title: 'Stalled' });
 		expect(download).not.toHaveBeenCalled();
 		folder = 'Changed';
 		await options.onRetry();
@@ -152,7 +152,7 @@ describe('Chromium download destinations', () => {
 		expect(download).toHaveBeenCalledWith({ task: 'fileDownload', url, expectedSize, filename, subFolder: folder });
 		status({ task: 'downloadProgress', itemId: 1, percent: 40, stalled: true });
 		const [message, options] = vi.mocked(SPLASH.message).mock.lastCall;
-		expect(message).toMatchObject({ title: 'Download stalled' });
+		expect(message).toMatchObject({ title: 'Stalled' });
 		expect(options).toMatchObject({ sticky: true, progress: 40 });
 		status({ task: 'downloadProgress', itemId: 1, percent: 40 });
 		expect(vi.mocked(SPLASH.message).mock.lastCall[1].onRetry).toBeUndefined();
