@@ -18,7 +18,7 @@ export const renderProgressToast = (batch: BatchSession) => {
 		id: batch.toastId,
 		state: 0,
 		sticky: true,
-		spinner: true,
+		progress: Math.min(99, Math.floor(done * 100 / batch.total)),
 		hideMeta: false,
 		tag: null
 	});
@@ -49,6 +49,7 @@ export const renderFinalToast = (batch: BatchSession) => {
 		}, {
 			id: batch.toastId,
 			state: 1,
+			progress: 100,
 			sticky: false,
 			spinner: false,
 			duration: 5000,

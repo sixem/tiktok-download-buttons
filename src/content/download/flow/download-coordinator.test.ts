@@ -53,6 +53,33 @@ describe('Chromium download destinations', () => {
 		expect(URL.revokeObjectURL).not.toHaveBeenCalled();
 	});
 
+	it('keeps a single sticky toast while saving, ignoring late updates and unrelated items', async () => {
+		await startDownload({ url: pageBlob, filename, sourceTag: 'BLOB' });
+		const options = () => vi.mocked(SPLASH.message).mock.lastCall[1];
+		const id = options().id;
+		expect(options()).toMatchObject({ sticky: true, spinner: true });
+		status({ task: 'downloadProgress', itemId: 1, percent: 34 });
+		expect(options()).toMatchObject({ id, sticky: true, progress: 34 });
+		status({ task: 'downloadStatus', itemId: 1, state: 'in_progress' });
+		status({ task: 'downloadProgress', itemId: 5, percent: 87 });
+		expect(options().progress).toBe(34);
+		finish(1);
+		status({ task: 'downloadProgress', itemId: 1, percent: 98 });
+		expect(options()).toMatchObject({ id, progress: 100, state: 1, duration: 3500 });
+	});
+
+	it('does not restart the progress bar when Chromium saves a fetched blob', async () => {
+		const headers = { 'Content-Type': 'video/mp4', 'Content-Length': '2048' };
+		vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(2048), { headers }));
+		await startDownload({ url: 'https://www.tiktok.com/example.mp4', filename, sourceTag: 'DOM' });
+		status({ task: 'downloadProgress', itemId: 1, percent: 1 });
+		expect(vi.mocked(SPLASH.message).mock.lastCall[1]).toMatchObject({ sticky: true, progress: 99 });
+		finish(1, 'USER_CANCELED');
+		expect(SPLASH.message).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Download cancelled' }),
+			expect.objectContaining({ state: 2, progress: undefined }));
+		expect(URL.revokeObjectURL).toHaveBeenCalledOnce();
+	});
+
 	it('does not save a tiny response when the CDN omits Content-Length', async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(new Response('tiny', { headers: { 'Content-Type': 'video/mp4' } }));
 		await startDownload({ url: 'https://www.tiktok.com/short.mp4', filename, sourceTag: 'DOM' });

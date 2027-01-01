@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { UTIL } from '@/content/core/state';
 import { readVideoBlob, setupNetworkUtils } from '@/content/utils/network/network';
 
@@ -17,6 +17,35 @@ describe('video response validation', () => {
 });
 
 describe('fetched video payloads', () => {
+	it('reports distinct byte percentages without changing the blob or claiming completion', async () => {
+		const onProgress = vi.fn();
+		const stream = new ReadableStream({
+			start(controller) {
+				for (const size of [1024, 1, 1023]) controller.enqueue(new Uint8Array(size).fill(42));
+				controller.close();
+			}
+		});
+		const response = new Response(stream, {
+			headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-2047/2048' }
+		});
+		const blob = await readVideoBlob(response, onProgress);
+		expect(onProgress.mock.calls.flat()).toEqual([0, 50, 99]);
+		expect(blob.type).toBe('video/mp4');
+		expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array(2048).fill(42));
+	});
+
+	it('leaves missing or compressed lengths indeterminate and rejects truncated streams', async () => {
+		const onProgress = vi.fn();
+		for (const extra of [{}, { 'Content-Encoding': 'gzip', 'Content-Length': '500' }]) {
+			const headers = { 'Content-Type': 'video/mp4', ...extra };
+			expect((await readVideoBlob(new Response(new Uint8Array(2048), { headers }), onProgress)).size).toBe(2048);
+		}
+		expect(onProgress).not.toHaveBeenCalled();
+		const headers = { 'Content-Type': 'video/mp4', 'Content-Length': '4096' };
+		expect(await readVideoBlob(new Response(new Uint8Array(2048), { headers }), onProgress)).toBeNull();
+		expect(onProgress).toHaveBeenLastCalledWith(50);
+	});
+
 	it.each([
 		{ length: '6144', range: null },
 		{ length: null, range: 'bytes 0-6143/6144' },

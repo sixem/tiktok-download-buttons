@@ -7,11 +7,14 @@
 
 import { TTDB } from '@/content/core/state';
 import { PENDING_DOWNLOAD } from '@/content/download/constants';
-import type { DownloadStatusMessage, DownloadTag } from '@/types';
+import { isDownloadUpdate } from '@/content/download/state/messages';
+import type { DownloadTag } from '@/types';
 
 export type PendingDownloadSession = {
 	objectUrl: string | null;
-	startedAtMs: number;
+	lastUpdate: number;
+	onProgress?: (percent: number) => void;
+	terminalTag?: string;
 	toastId: string;
 	filename: string;
 	sourceTag: DownloadTag;
@@ -38,12 +41,6 @@ type DownloadStatusHandlers = {
 	onRetryRequested?: (payload: DownloadStatusRetryPayload) => void;
 };
 
-const isDownloadStatusMessage = (data: unknown): data is DownloadStatusMessage => {
-	if (!data || typeof data !== 'object') return false;
-	const message = data as Partial<DownloadStatusMessage>;
-	return message.task === 'downloadStatus' && typeof message.itemId === 'number' && typeof message.state === 'string';
-};
-
 const globalState = globalThis as any;
 
 // Store on `globalThis` so hot reload/content reinjection can keep state.
@@ -54,7 +51,7 @@ globalState.__ttdbPendingDownloadObjectUrls = pendingDownloadSessions;
 globalState.__ttdbDownloadStatusHandlers = statusHandlers;
 
 const clearSessionResources = (session: PendingDownloadSession) => {
-	if (typeof session?.revokeTimerId === 'number') {
+	if (session.revokeTimerId !== null) {
 		clearTimeout(session.revokeTimerId);
 	}
 
@@ -78,37 +75,27 @@ const shouldRetryWithInPageFetch = (error: unknown) => {
 	return text.includes('SERVER_FORBIDDEN') || text.includes('FORBIDDEN');
 };
 
-export const prunePendingDownloadSessions = (reason: string) => {
-	const nowMs = Date.now();
+const expireSession = (itemId: number, session: PendingDownloadSession) => {
+	dropSession(itemId, session);
+	statusHandlers.onTerminalStatus?.({
+		itemId, state: 'error', error: 'STATUS_UNAVAILABLE', session
+	});
+};
 
-	// 1) TTL pruning.
-	for (const [itemId, session] of pendingDownloadSessions.entries()) {
-		const startedAtMs = typeof session?.startedAtMs === 'number' ? session.startedAtMs : nowMs;
-		if (nowMs - startedAtMs > PENDING_DOWNLOAD.sessionTtlMs) {
-			dropSession(itemId, session);
-		}
+export const prunePendingDownloadSessions = (reason: string) => {
+	const now = Date.now();
+	for (const [itemId, session] of pendingDownloadSessions) {
+		if (now - session.lastUpdate > PENDING_DOWNLOAD.sessionTtlMs) expireSession(itemId, session);
 	}
 
-	// 2) Cap pruning. Prefer removing sessions without object URLs first.
 	if (pendingDownloadSessions.size > PENDING_DOWNLOAD.maxSessions) {
-		const toEvictNoObjectUrl: Array<{ itemId: number; startedAtMs: number; session: PendingDownloadSession }> = [];
-		const toEvictWithObjectUrl: Array<{ itemId: number; startedAtMs: number; session: PendingDownloadSession }> = [];
-
-		for (const [itemId, session] of pendingDownloadSessions.entries()) {
-			const startedAtMs = typeof session?.startedAtMs === 'number' ? session.startedAtMs : 0;
-			const bucket = typeof session?.objectUrl === 'string' ? toEvictWithObjectUrl : toEvictNoObjectUrl;
-			bucket.push({ itemId, startedAtMs, session });
-		}
-
-		const sortByOldest = (a: { startedAtMs: number }, b: { startedAtMs: number }) => a.startedAtMs - b.startedAtMs;
-		toEvictNoObjectUrl.sort(sortByOldest);
-		toEvictWithObjectUrl.sort(sortByOldest);
-
-		const evictionOrder = [...toEvictNoObjectUrl, ...toEvictWithObjectUrl];
-		let idx = 0;
-		while (pendingDownloadSessions.size > PENDING_DOWNLOAD.maxSessions && idx < evictionOrder.length) {
-			const target = evictionOrder[idx++];
-			dropSession(target.itemId, target.session);
+		// Prefer releasing idle sessions that don't own an object URL.
+		const oldest = [...pendingDownloadSessions].sort(([, a], [, b]) =>
+			Number(!!a.objectUrl) - Number(!!b.objectUrl) || a.lastUpdate - b.lastUpdate
+		);
+		for (const [id, session] of oldest) {
+			if (pendingDownloadSessions.size <= PENDING_DOWNLOAD.maxSessions) break;
+			expireSession(id, session);
 		}
 	}
 
@@ -121,27 +108,22 @@ export const prunePendingDownloadSessions = (reason: string) => {
 export const registerPendingDownloadSession = ({
 	itemId,
 	session,
-	safetyTimeoutMs = null
+	safetyTimeoutMs = PENDING_DOWNLOAD.sessionTtlMs
 }: {
 	itemId: number;
-	session: Omit<PendingDownloadSession, 'revokeTimerId'>;
-	safetyTimeoutMs?: number | null;
+	session: Omit<PendingDownloadSession, 'revokeTimerId' | 'lastUpdate'>;
+	safetyTimeoutMs?: number;
 }) => {
-	const pendingSession: PendingDownloadSession = {
-		...session,
-		revokeTimerId: null
+	const pending: PendingDownloadSession = { ...session, lastUpdate: Date.now(), revokeTimerId: null };
+	const checkIdle = () => {
+		if (pendingDownloadSessions.get(itemId) !== pending) return;
+		const remaining = safetyTimeoutMs - (Date.now() - pending.lastUpdate);
+		if (remaining <= 0) return expireSession(itemId, pending);
+		pending.revokeTimerId = setTimeout(checkIdle, remaining);
 	};
-
-	if (typeof safetyTimeoutMs === 'number' && safetyTimeoutMs > 0) {
-		pendingSession.revokeTimerId = setTimeout(() => {
-			const stillPending = pendingDownloadSessions.get(itemId);
-			if (!stillPending) return;
-
-			dropSession(itemId, stillPending);
-		}, safetyTimeoutMs) as unknown as number;
-	}
-
-	pendingDownloadSessions.set(itemId, pendingSession);
+	pending.revokeTimerId = setTimeout(checkIdle, safetyTimeoutMs);
+	pendingDownloadSessions.set(itemId, pending);
+	prunePendingDownloadSessions('register');
 };
 
 export const ensureDownloadStatusListener = (handlers: DownloadStatusHandlers = {}) => {
@@ -157,39 +139,23 @@ export const ensureDownloadStatusListener = (handlers: DownloadStatusHandlers = 
 	globalState.__ttdbDownloadStatusListenerInstalled = true;
 
 	chrome.runtime.onMessage.addListener((data) => {
-		prunePendingDownloadSessions('downloadStatus:message');
-
-		if (!isDownloadStatusMessage(data)) return;
-
-		const { itemId, state } = data;
+		if (!isDownloadUpdate(data)) return;
+		const { itemId } = data;
 		const session = pendingDownloadSessions.get(itemId);
 		if (!session) return;
-
-		const error = data.error || null;
-		const isError = state === 'error';
-
-		clearSessionResources(session);
-
-		if (isError && shouldRetryWithInPageFetch(error) && session.originalUrl && session.retry) {
-			pendingDownloadSessions.delete(itemId);
-			prunePendingDownloadSessions('downloadStatus:retry');
-
-			statusHandlers.onRetryRequested?.({
-				itemId,
-				error,
-				session
-			});
+		if (data.task === 'downloadProgress') {
+			session.lastUpdate = Date.now();
+			if (data.percent !== null) session.onProgress?.(data.percent);
 			return;
 		}
 
-		pendingDownloadSessions.delete(itemId);
-		prunePendingDownloadSessions('downloadStatus:terminal');
+		const { state, error } = data;
+		dropSession(itemId, session);
+		if (state === 'error' && shouldRetryWithInPageFetch(error) && session.originalUrl && session.retry) {
+			statusHandlers.onRetryRequested?.({ itemId, error, session });
+			return;
+		}
 
-		statusHandlers.onTerminalStatus?.({
-			itemId,
-			state,
-			error,
-			session
-		});
+		statusHandlers.onTerminalStatus?.({ itemId, state, error, session });
 	});
 };

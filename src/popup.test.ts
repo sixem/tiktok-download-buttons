@@ -14,7 +14,7 @@ describe('filename preview', () => {
 
 	it('updates for stored, edited, empty, and reset templates', async () => {
 		document.body.innerHTML = new DOMParser().parseFromString(popupHtml, 'text/html').body.innerHTML;
-		vi.stubGlobal('chrome', { runtime: { getManifest: () => ({ version: '1.2.5' }) } });
+		vi.stubGlobal('chrome', { runtime: { getManifest: () => ({ version: '1.2.6' }) } });
 		mocks.storageGet.mockResolvedValue({
 			'download-subfolder-path': '',
 			'download-naming-template': '{uploader} - {desc}'

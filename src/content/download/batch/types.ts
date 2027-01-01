@@ -19,5 +19,6 @@ export type BatchSession = {
 	failed: number;
 	launchComplete: boolean;
 	pendingItemIds: Set<number>;
+	lastUpdate: number;
 	timeoutId: number | null;
 };

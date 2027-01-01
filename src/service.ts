@@ -8,6 +8,7 @@
 // service-worker helpers local until the manifest/build explicitly supports module workers.
 
 import type {
+	DownloadProgressMessage,
 	DownloadStatusMessage,
 	FileDownloadMessage,
 	FileDownloadResponse,
@@ -23,9 +24,9 @@ const SERVICE = {
 } as const;
 
 type DownloadSession = {
-	tabId: number | null;
-	startedAt: number;
-	browser: 'firefox' | 'chromium';
+	tabId: number;
+	lastUpdate: number;
+	timer?: ReturnType<typeof setTimeout>;
 };
 
 type ServiceGlobalState = typeof globalThis & {
@@ -37,6 +38,7 @@ type ServiceGlobalState = typeof globalThis & {
 type ServiceTaskArgs<TData = Record<string, unknown>> = {
 	data: TData;
 	sender?: {
+		url?: string;
 		tab?: {
 			id?: number;
 		};
@@ -52,41 +54,6 @@ type ServiceTaskArgs<TData = Record<string, unknown>> = {
 // below is installed only while we have TTDB item IDs to watch.
 const globalState = globalThis as ServiceGlobalState;
 globalState.downloadSessions = globalState.downloadSessions || new Map();
-
-// Safety guard: the service worker can miss `downloads.onChanged` terminal signals (tab closes,
-// browser restarts, service worker suspension, etc.). Keep downloadSessions bounded so we don't
-// retain IDs forever within a long-lived worker.
-//
-// We prune opportunistically (on download requests + on change events) to avoid an always-on timer.
-const pruneDownloadSessions = () => {
-	const sessions = globalState.downloadSessions;
-	if (!sessions || typeof sessions.size !== 'number' || sessions.size === 0) return;
-
-	const nowMs = Date.now();
-
-	// 1) TTL prune
-	for (const [id, session] of sessions.entries()) {
-		const startedAt = typeof session?.startedAt === 'number' ? session.startedAt : nowMs;
-		if (nowMs - startedAt > SERVICE.downloadSessions.ttlMs) {
-			sessions.delete(id);
-		}
-	}
-
-	// 2) Cap prune (evict oldest)
-	if (sessions.size > SERVICE.downloadSessions.maxEntries) {
-		const ordered = Array.from(sessions.entries())
-			.map(([id, session]) => ({
-				id,
-				startedAt: typeof session?.startedAt === 'number' ? session.startedAt : 0
-			}))
-			.sort((a, b) => a.startedAt - b.startedAt);
-
-		let idx = 0;
-		while (sessions.size > SERVICE.downloadSessions.maxEntries && idx < ordered.length) {
-			sessions.delete(ordered[idx++].id);
-		}
-	}
-};
 
 const hasDownloadSessions = () => {
 	const sessions = globalState.downloadSessions;
@@ -125,57 +92,113 @@ const isSupportedDownloadUrl = (url: unknown): url is string => {
 	}
 };
 
-/**
- * Install one minimal `downloads.onChanged` listener while TTDB downloads are active.
- *
- * Firefox MV3 service workers can be suspended between events. We avoid
- * holding open message channels waiting for `onChanged` and instead:
- * - respond to the content script immediately when a download *starts*
- * - send a separate runtime message back to the originating tab on complete/error
- *
- * Chromium/Brave download change events are global, so this handler does the least
- * possible work for unrelated IDs and removes itself as soon as TTDB has no sessions.
- */
+const sendUpdate = (session: DownloadSession, message: DownloadProgressMessage | DownloadStatusMessage) => {
+	chrome.tabs.sendMessage(session.tabId, message, () => {
+		// The originating tab may have navigated or closed.
+		void chrome.runtime.lastError;
+	});
+};
+
+const finishDownload = (itemId: number, error?: string) => {
+	const session = globalState.downloadSessions.get(itemId);
+	if (!session) return;
+	clearTimeout(session.timer);
+	globalState.downloadSessions.delete(itemId);
+	removeDownloadChangeListenerIfIdle();
+	sendUpdate(session, error
+		? { task: 'downloadStatus', itemId, state: 'error', error }
+		: { task: 'downloadStatus', itemId, state: 'complete' });
+};
+
 const ensureDownloadChangeListener = () => {
 	if (globalState.__ttdbDownloadChangeListenerInstalled) return;
 
-	if (typeof globalState.__ttdbDownloadChangeListener !== 'function') {
-		globalState.__ttdbDownloadChangeListener = (delta: any) => {
-			// Fast path for unrelated browser downloads. This is the important Chromium
-			// guard: ignore global events unless the ID belongs to a TTDB-started download.
-			if (!delta || typeof delta.id !== 'number') return;
-			if (!globalState.downloadSessions?.has(delta.id)) return;
-
-			const session = globalState.downloadSessions.get(delta.id);
-			const tabId = session && typeof session.tabId === 'number' ? session.tabId : null;
-
-			// An end time can accompany a failure. An error delta with only a
-			// previous value is a cleared error, not a new interruption.
-			const state = delta.state?.current;
-			const error = delta.error?.current || (state === 'interrupted' ? 'interrupted' : null);
-			if (!error && state !== 'complete') return;
-
-			globalState.downloadSessions.delete(delta.id);
-
-			// Best-effort: if the tab navigated away, `sendMessage` can fail.
-			if (typeof tabId === 'number') {
-				const payload: DownloadStatusMessage = !error
-					? { task: 'downloadStatus', itemId: delta.id, state: 'complete' }
-					: { task: 'downloadStatus', itemId: delta.id, state: 'error', error };
-
-				chrome.tabs.sendMessage(tabId, payload, () => {
-					// Ignore lastError (tab not available / no content script).
-					void chrome.runtime?.lastError;
-				});
-			}
-
-			pruneDownloadSessions();
-			removeDownloadChangeListenerIfIdle();
-		};
-	}
+	globalState.__ttdbDownloadChangeListener ??= (delta) => {
+		if (!globalState.downloadSessions.has(delta?.id)) return;
+		const state = delta.state?.current;
+		const error = delta.error?.current || (state === 'interrupted' ? 'interrupted' : null);
+		if (error || state === 'complete') finishDownload(delta.id, error);
+	};
 
 	chrome.downloads.onChanged.addListener(globalState.__ttdbDownloadChangeListener);
 	globalState.__ttdbDownloadChangeListenerInstalled = true;
+};
+
+// onChanged doesn't report transferred bytes. Check only the IDs we started,
+// serially per item. This also catches completion before the listener was attached.
+const watchDownload = (itemId: number, tabId: number, image = false) => {
+	if (typeof tabId !== 'number') return;
+	const sessions = globalState.downloadSessions;
+	for (const [id, session] of sessions) {
+		if (Date.now() - session.lastUpdate > SERVICE.downloadSessions.ttlMs) finishDownload(id, 'STATUS_UNAVAILABLE');
+	}
+	if (sessions.size >= SERVICE.downloadSessions.maxEntries) {
+		finishDownload(sessions.keys().next().value, 'STATUS_UNAVAILABLE');
+	}
+
+	const session: DownloadSession = { tabId, lastUpdate: Date.now() };
+	sessions.set(itemId, session);
+	ensureDownloadChangeListener();
+	if (!chrome.downloads.search) return;
+
+	let lastPercent: number | null = null;
+	let misses = 0;
+	const check = () => {
+		chrome.downloads.search({ id: itemId }, (items) => {
+			const item = !chrome.runtime.lastError && items?.[0];
+			if (sessions.get(itemId) !== session) return;
+
+			if (!item) {
+				if (++misses >= 5) return finishDownload(itemId, 'STATUS_UNAVAILABLE');
+				session.timer = setTimeout(check, 2000);
+				return;
+			}
+			misses = 0;
+			if (item.state === 'complete') return finishDownload(itemId);
+			if (item.state === 'interrupted') return finishDownload(itemId, item.error || 'interrupted');
+
+			const percent = !image && item.totalBytes > 0 && item.bytesReceived >= 0
+				? Math.min(99, Math.floor(item.bytesReceived * 100 / item.totalBytes))
+				: null;
+			// Keep the inactivity watchdog alive even when paused or the total is unknown.
+			if (percent !== lastPercent || Date.now() - session.lastUpdate >= 60_000) {
+				sendUpdate(session, { task: 'downloadProgress', itemId, percent });
+				lastPercent = percent;
+				session.lastUpdate = Date.now();
+			}
+			session.timer = setTimeout(check, image || item.paused ? 5000 : 400);
+		});
+	};
+	session.timer = setTimeout(check, 400);
+};
+
+// Firefox's page-anchor fallback has no download ID. Match its unique object URL
+// exactly and use the same completion path as downloads started via the API.
+const watchBlobDownload = ({ data, sender, sendResponse }: ServiceTaskArgs<{ url: string }>) => {
+	const tabId = sender?.tab?.id;
+	const url = data.url;
+	if (typeof tabId !== 'number' || typeof url !== 'string'
+		|| !/^blob:https:\/\/(?:www\.)?tiktok\.com\/[a-f0-9-]{36}$/i.test(url)
+		|| !sender.url?.startsWith(`${new URL(url).origin}/`) || !chrome.downloads.search) {
+		sendResponse({ success: false });
+		return;
+	}
+
+	const deadline = Date.now() + 30_000;
+	const find = () => {
+		chrome.downloads.search({ url, limit: 1 }, (items) => {
+			const item = !chrome.runtime.lastError && items?.[0];
+			if (item?.url === url && typeof item.id === 'number') {
+				watchDownload(item.id, tabId);
+				sendResponse({ success: true, itemId: item.id });
+			} else if (Date.now() < deadline) {
+				setTimeout(find, 500);
+			} else {
+				sendResponse({ success: false });
+			}
+		});
+	};
+	find();
 };
 
 /**
@@ -213,11 +236,6 @@ const fileDownload = async (args: ServiceTaskArgs<FileDownloadMessage>) => {
 			return;
 		}
 
-		// Clear stale watched IDs before starting another download. If that leaves no
-		// TTDB sessions, the global Chromium/Brave listener is removed.
-		pruneDownloadSessions();
-		removeDownloadChangeListenerIfIdle();
-
 		// Firefox background downloads come from the extension context instead of the
 		// page, so some signed TikTok URLs need an explicit referer to succeed.
 		const downloadHeaders = [];
@@ -251,17 +269,7 @@ const fileDownload = async (args: ServiceTaskArgs<FileDownloadMessage>) => {
 				return;
 			}
 
-			// Store only the originating tab and start time. We only care about terminal
-			// download state, not progress updates. Firefox uses errors for retry/fallback;
-			// Chromium uses completion/error to update the UI while keeping the listener
-			// installed only during active TTDB downloads.
-			const tabId = args.sender?.tab?.id;
-			globalState.downloadSessions.set(itemId, {
-				tabId: typeof tabId === 'number' ? tabId : null,
-				startedAt: Date.now(),
-				browser: isFirefox ? 'firefox' : 'chromium'
-			});
-			ensureDownloadChangeListener();
+			watchDownload(itemId, args.sender?.tab?.id, args.data.image);
 
 			// IMPORTANT: respond immediately. Holding the message channel open until the
 			// download completes is fragile in Firefox MV3 (service worker suspension).
@@ -314,6 +322,7 @@ chrome.runtime.onMessage.addListener((data, sender, sendResponse) => {
 	// Task IDs and their corresponding methods
 	const tasks: Partial<Record<RuntimeTask, (args: ServiceTaskArgs<any>) => unknown>> = {
 		'fileDownload': fileDownload,
+		'watchBlobDownload': watchBlobDownload,
 		'fileShow': showDefaultFolder,
 		'runtimeInfo': runtimeInfo
 	};

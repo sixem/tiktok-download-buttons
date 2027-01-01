@@ -17,7 +17,6 @@ import {
 	finalizeBatchIfReady,
 	handleBatchTimeout,
 	imageBatchStore,
-	isBatchSettled,
 	waitForBatchSlot
 } from '@/content/download/batch/session-store';
 import {
@@ -86,6 +85,7 @@ const startSingleImageDownload = async (args: {
 	try {
 		const rawResponse = await sendRuntimeMessage({
 			task: 'fileDownload',
+			image: true,
 			url: asset.url,
 			filename,
 			subFolder
@@ -143,11 +143,16 @@ export const downloadImageBatch = async ({
 	const batch = createBatchSession(batchId, normalizedAssets.length);
 
 	imageBatchStore.activeBatches.set(batchId, batch);
-	batch.timeoutId = setTimeout(() => {
-		handleBatchTimeout(imageBatchStore, batchId, {
-			onFinal: renderTimeoutToast
-		});
-	}, IMAGE_BATCH.maxWaitMs) as unknown as number;
+	const checkIdle = () => {
+		if (!imageBatchStore.activeBatches.has(batchId)) return;
+		const remaining = IMAGE_BATCH.maxWaitMs - (Date.now() - batch.lastUpdate);
+		if (remaining > 0) {
+			batch.timeoutId = setTimeout(checkIdle, remaining);
+			return;
+		}
+		handleBatchTimeout(imageBatchStore, batchId, { onFinal: renderTimeoutToast });
+	};
+	batch.timeoutId = setTimeout(checkIdle, IMAGE_BATCH.maxWaitMs);
 	renderProgressToast(batch);
 
 	// Rolling queue launcher:
@@ -157,6 +162,7 @@ export const downloadImageBatch = async ({
 		if (!imageBatchStore.activeBatches.has(batchId)) return;
 
 		const entry = normalizedAssets[nextIndex];
+		const previousFailures = batch.failed;
 		await startSingleImageDownload({
 			batchId,
 			batch,
@@ -168,13 +174,10 @@ export const downloadImageBatch = async ({
 		});
 
 		if (!imageBatchStore.activeBatches.has(batchId)) return;
-		renderProgressToast(batch);
+		batch.lastUpdate = Date.now();
+		if (batch.failed !== previousFailures) renderProgressToast(batch);
 	}
 	batch.launchComplete = true;
-
-	if (!isBatchSettled(batch)) {
-		renderProgressToast(batch);
-	}
 
 	finalizeBatchIfReady(imageBatchStore, batchId, renderFinalToast);
 };

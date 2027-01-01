@@ -47,7 +47,7 @@ export const executeChromiumDownload = async ({
 		let objectUrl: string | null = null;
 		if (!url.startsWith('blob:')) {
 			const probeResponse = await fetch(url, TTDB.headers);
-			const responseBlob = await readVideoBlob(probeResponse);
+			const responseBlob = await readVideoBlob(probeResponse, toastPresenter.showDownloading);
 			if (!responseBlob) {
 				logDownload.warn(
 					`Attempt ${attemptLabel}: probe failed (${probeResponse.headers.get('Content-Type') || ''} - ${probeResponse.status})`
@@ -79,13 +79,12 @@ export const executeChromiumDownload = async ({
 		}
 
 		if (response?.success && typeof response.itemId === 'number') {
-			// Chromium only needs terminal state. The service worker installs a minimal
-			// active-session `downloads.onChanged` listener and sends one final status.
 			registerPendingDownloadSession({
 				itemId: response.itemId,
 				session: {
 					objectUrl,
-					startedAtMs: Date.now(),
+					// A fetched video already reached the save step. Don't restart its bar at zero.
+					onProgress: objectUrl ? undefined : toastPresenter.showDownloading,
 					toastId,
 					filename,
 					sourceTag,
@@ -100,7 +99,6 @@ export const executeChromiumDownload = async ({
 				itemId: response.itemId
 			});
 
-			toastPresenter.showDownloadStartedInBrowser();
 			return;
 		}
 

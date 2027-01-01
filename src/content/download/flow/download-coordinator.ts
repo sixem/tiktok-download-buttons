@@ -16,10 +16,7 @@ import {
 	executeInPageFetchBlobFallback,
 	formatChainedDownloadTag
 } from '@/content/download/execute/in-page-fetch-fallback';
-import {
-	ensureDownloadStatusListener,
-	prunePendingDownloadSessions
-} from '@/content/download/state/session-store';
+import { ensureDownloadStatusListener } from '@/content/download/state/session-store';
 import { createDownloadToastPresenter } from '@/content/download/ui/toast-presenter';
 import type { DownloadTag } from '@/types';
 
@@ -95,10 +92,7 @@ const ensureCoordinatorDownloadStatusListener = () => {
 				logDownload: TTDB.LOG?.ns?.('download')
 			}).then((started) => {
 				if (!started) {
-					retryPresenter.showInPageFetchResult({
-						started: false,
-						tag: chainedTag
-					});
+					retryPresenter.showTerminalStatus({ isComplete: false, tag: chainedTag });
 				}
 			});
 		},
@@ -109,11 +103,12 @@ const ensureCoordinatorDownloadStatusListener = () => {
 				sourceTag: session.sourceTag || null
 			});
 
-			presenter.showTerminalStatus({
-				isComplete: state === 'complete',
-				error,
-				tag: session.sourceTag || null
-			});
+			const tag = session.terminalTag ?? session.sourceTag;
+			if (error === 'STATUS_UNAVAILABLE') {
+				presenter.showUnconfirmed(tag);
+			} else {
+				presenter.showTerminalStatus({ isComplete: state === 'complete', error, tag });
+			}
 
 			TTDB.LOG?.ns?.('download')?.info?.('Download status', {
 				itemId,
@@ -150,7 +145,6 @@ export const startDownload = async ({
 	});
 
 	ensureCoordinatorDownloadStatusListener();
-	prunePendingDownloadSessions('download:start');
 
 	logDownload.info(`Attempt ${attemptLabel}: download begin`, {
 		url,

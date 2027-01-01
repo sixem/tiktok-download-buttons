@@ -1,6 +1,6 @@
 // Runtime message contracts passed between content scripts and the service worker.
 
-export type RuntimeTask = 'fileDownload' | 'fileShow' | 'runtimeInfo';
+export type RuntimeTask = 'fileDownload' | 'watchBlobDownload' | 'fileShow' | 'runtimeInfo';
 
 export type RuntimeInfoResponse = {
 	success: boolean;
@@ -15,6 +15,7 @@ export type FileDownloadMessage = {
 	url: string;
 	subFolder?: string | null;
 	referer?: string;
+	image?: boolean;
 };
 
 export type FileDownloadResponse = {

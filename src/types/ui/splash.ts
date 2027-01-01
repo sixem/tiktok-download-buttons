@@ -15,6 +15,7 @@ export type SplashOptions = {
 	// Used for short source indicators like "API", "DOM", "INTERCEPT", "BLOB".
 	tag?: string | null;
 	spinner?: boolean;
+	progress?: number;
 	state?: number;
 	hideMeta?: boolean;
 	sticky?: boolean;

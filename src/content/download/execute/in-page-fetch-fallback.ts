@@ -3,7 +3,9 @@
 // This keeps retry behavior in one place so Firefox retry paths and future
 // fallback call-sites do not drift in probe logic or toast semantics.
 
-import { readVideoBlob } from '@/content/utils/network';
+import { readVideoBlob, sendRuntimeMessage } from '@/content/utils';
+import { registerPendingDownloadSession } from '@/content/download/state/session-store';
+import type { DownloadStartResponse, DownloadTag } from '@/types';
 import { TTDB } from '@/content/core/state';
 import { IN_PAGE_FETCH } from '@/content/download/constants';
 import { attemptBlobAnchorDownload } from '@/content/download/execute/blob-anchor';
@@ -28,7 +30,7 @@ export const executeInPageFetchBlobFallback = async ({
 	filename: string;
 	toastPresenter: DownloadToastPresenter;
 	toastTag?: string | null;
-	sourceTag?: string | null;
+	sourceTag?: DownloadTag | null;
 	logDownload: any;
 }) => {
 	const resolvedToastTag = typeof toastTag === 'string' ? toastTag : sourceTag;
@@ -41,7 +43,7 @@ export const executeInPageFetchBlobFallback = async ({
 		toastPresenter.showRetryingInPageFetch();
 
 		const response = await fetch(url, TTDB.headers);
-		const blob = await readVideoBlob(response);
+		const blob = await readVideoBlob(response, toastPresenter.showDownloading);
 		if (!blob) {
 			logDownload?.warn?.('in-page fetch fallback probe failed', {
 				status: response?.status,
@@ -54,18 +56,30 @@ export const executeInPageFetchBlobFallback = async ({
 		const blobUrl = URL.createObjectURL(blob);
 		const started = attemptBlobAnchorDownload(blobUrl, filename);
 
-		setTimeout(() => {
-			try {
-				URL.revokeObjectURL(blobUrl);
-			} catch (_) {
-				// Best-effort cleanup.
-			}
-		}, IN_PAGE_FETCH.blobRevokeDelayMs);
+		if (!started) {
+			URL.revokeObjectURL(blobUrl);
+			return false;
+		}
 
-		toastPresenter.showInPageFetchResult({
-			started,
-			tag: resolvedToastTag
-		});
+		const result = await sendRuntimeMessage({ task: 'watchBlobDownload', url: blobUrl })
+			.catch(() => null) as DownloadStartResponse | null;
+		if (result?.success && typeof result.itemId === 'number') {
+			registerPendingDownloadSession({
+				itemId: result.itemId,
+				session: {
+					objectUrl: blobUrl,
+					toastId: toastPresenter.toastId,
+					filename,
+					sourceTag,
+					terminalTag: resolvedToastTag,
+					originalUrl: url,
+					retry: null
+				}
+			});
+		} else {
+			setTimeout(() => URL.revokeObjectURL(blobUrl), IN_PAGE_FETCH.blobRevokeDelayMs);
+			toastPresenter.showUnconfirmed(resolvedToastTag);
+		}
 
 		logDownload?.info?.('in-page fetch fallback result', {
 			started,

@@ -27,11 +27,33 @@ const getVideoMetadata = (response: Response) => {
 
 // Some responses omit Content-Length. Apply the same minimum to the bytes
 // we actually received before creating an object URL or reporting success.
-export const readVideoBlob = async (response: Response) => {
+export const readVideoBlob = async (response: Response, onProgress?: (percent: number) => void) => {
 	const metadata = getVideoMetadata(response);
 	if (!response.body || !metadata) return null;
-	const blob = await response.blob();
-	if (metadata.expectedSize !== null && blob.size !== metadata.expectedSize) return null;
+	const { expectedSize } = metadata;
+	let source = response;
+	if (expectedSize !== null && onProgress && typeof TransformStream !== 'undefined') {
+		// Count bytes on the way to the same blob. Reserve 100% for the browser's save confirmation.
+		let received = 0;
+		let lastPercent = 0;
+		let lastUpdate = -Infinity;
+		onProgress(0);
+		const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, controller) {
+				received += chunk.byteLength;
+				const percent = Math.min(99, Math.floor(received * 100 / expectedSize));
+				if (percent > lastPercent && (percent === 99 || performance.now() - lastUpdate >= 100)) {
+					onProgress(percent);
+					lastPercent = percent;
+					lastUpdate = performance.now();
+				}
+				controller.enqueue(chunk);
+			}
+		}));
+		source = new Response(stream, { headers: { 'Content-Type': response.headers.get('Content-Type') } });
+	}
+	const blob = await source.blob();
+	if (expectedSize !== null && blob.size !== expectedSize) return null;
 	return blob.size >= MIN_VIDEO_BYTES ? blob : null;
 };
 

@@ -5,8 +5,14 @@ export type DownloadStatusState = 'complete' | 'error';
 export type DownloadStatusMessage = {
 	task: 'downloadStatus';
 	itemId: number;
-	state: DownloadStatusState | string;
+	state: DownloadStatusState;
 	error?: unknown;
+};
+
+export type DownloadProgressMessage = {
+	task: 'downloadProgress';
+	itemId: number;
+	percent: number | null;
 };
 
 export type DownloadStartResponse = {

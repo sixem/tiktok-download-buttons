@@ -5,7 +5,7 @@
 // store decides when slots open and when a batch has settled.
 
 import type { BatchSession } from '@/content/download/batch/types';
-import type { DownloadStatusMessage } from '@/types';
+import { isDownloadUpdate } from '@/content/download/state/messages';
 
 export type ImageBatchStore = {
 	activeBatches: Map<string, BatchSession>;
@@ -53,6 +53,7 @@ export const createBatchSession = (batchId: string, total: number): BatchSession
 	failed: 0,
 	launchComplete: false,
 	pendingItemIds: new Set(),
+	lastUpdate: Date.now(),
 	timeoutId: null
 });
 
@@ -60,12 +61,6 @@ export const getDoneCount = (batch: BatchSession) => batch.completed + batch.fai
 
 export const isBatchSettled = (batch: BatchSession) => {
 	return batch.launchComplete && batch.pendingItemIds.size === 0 && getDoneCount(batch) >= batch.total;
-};
-
-export const isDownloadStatusMessage = (data: unknown): data is DownloadStatusMessage => {
-	if (!data || typeof data !== 'object') return false;
-	const message = data as Partial<DownloadStatusMessage>;
-	return message.task === 'downloadStatus' && typeof message.itemId === 'number' && typeof message.state === 'string';
 };
 
 export const notifyBatchSlotWaiters = (store: ImageBatchStore, batchId: string) => {
@@ -118,7 +113,7 @@ export const finalizeBatchIfReady = (
 	const batch = store.activeBatches.get(batchId);
 	if (!batch || !isBatchSettled(batch)) return false;
 
-	if (typeof batch.timeoutId === 'number') {
+	if (batch.timeoutId !== null) {
 		clearTimeout(batch.timeoutId);
 	}
 
@@ -154,17 +149,18 @@ export const handleDownloadStatus = (
 	data: unknown,
 	handlers: StatusHandlers = {}
 ) => {
-	if (!isDownloadStatusMessage(data)) return false;
+	if (!isDownloadUpdate(data)) return false;
 	const itemId = data.itemId;
 
 	const batchId = store.itemToBatch.get(itemId);
 	if (!batchId) return false;
 
-	store.itemToBatch.delete(itemId);
-
 	const batch = store.activeBatches.get(batchId);
 	if (!batch) return false;
+	batch.lastUpdate = Date.now();
+	if (data.task === 'downloadProgress') return true;
 
+	store.itemToBatch.delete(itemId);
 	batch.pendingItemIds.delete(itemId);
 	notifyBatchSlotWaiters(store, batchId);
 

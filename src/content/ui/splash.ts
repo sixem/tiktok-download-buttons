@@ -175,36 +175,51 @@ const ensureToastParts = (toast: HTMLElement) => {
 	};
 };
 
-const setToastContent = (toast: HTMLElement, payload: ToastPayload) => {
-	toast.classList.toggle('has-spinner', payload.spinner);
+// Match the cadence of the transfer without polling or running a per-frame JS loop.
+const lastProgressUpdate = new WeakMap<HTMLElement, number>();
+
+const updateProgress = (toast: HTMLElement, title: string, percent: number) => {
+	let bar = toast.querySelector<HTMLElement>(':scope > .toast__progress');
+	if (!bar) {
+		bar = document.createElement('span');
+		bar.className = 'toast__progress';
+		bar.setAttribute('role', 'progressbar');
+		toast.appendChild(bar);
+	}
+	if (bar.getAttribute('aria-label') !== title) bar.setAttribute('aria-label', title);
+	if (bar.getAttribute('aria-valuenow') === String(percent)) return;
+
+	const now = performance.now();
+	const previous = lastProgressUpdate.get(bar);
+	const elapsed = previous === undefined ? 300 : now - previous;
+	const duration = percent === 100 ? 180 : Math.max(140, Math.min(420, Math.round(elapsed)));
+	bar.style.setProperty('--ttdb-duration', `${duration}ms`);
+	bar.style.setProperty('--ttdb-progress', String(percent / 100));
+	bar.setAttribute('aria-valuenow', String(percent));
+	lastProgressUpdate.set(bar, now);
+};
+
+const setToastLine = (line: HTMLElement, text: string | null) => {
+	if (line.textContent !== (text || '')) line.textContent = text || '';
+	line.style.display = text ? '' : 'none';
+};
+
+const setToastContent = (toast: HTMLElement, payload: ToastPayload, progress?: number) => {
 	const parts = ensureToastParts(toast);
-
-	parts.titleText.textContent = payload.title || '';
-
-	if (payload.tag) {
-		parts.tag.textContent = payload.tag;
-		parts.tag.style.display = '';
+	if (Number.isFinite(progress)) {
+		const percent = Math.max(0, Math.min(100, Math.floor(progress)));
+		updateProgress(toast, payload.title, percent);
+		payload.spinner = false;
+		payload.tag ??= `${percent}%`;
 	} else {
-		parts.tag.textContent = '';
-		parts.tag.style.display = 'none';
+		toast.querySelector(':scope > .toast__progress')?.remove();
 	}
+	toast.classList.toggle('has-spinner', payload.spinner);
 
-	if (payload.detail) {
-		parts.detail.textContent = payload.detail;
-		parts.detail.style.display = '';
-	} else {
-		parts.detail.textContent = '';
-		parts.detail.style.display = 'none';
-	}
-
-	if (payload.meta) {
-		parts.meta.textContent = payload.meta;
-		parts.meta.style.display = '';
-	} else {
-		parts.meta.textContent = '';
-		parts.meta.style.display = 'none';
-	}
-
+	if (parts.titleText.textContent !== payload.title) parts.titleText.textContent = payload.title;
+	setToastLine(parts.tag, payload.tag);
+	setToastLine(parts.detail, payload.detail);
+	setToastLine(parts.meta, payload.meta);
 	parts.spinner.style.display = payload.spinner ? '' : 'none';
 };
 
@@ -220,8 +235,9 @@ const hideToast = (toastId: string, toast: HTMLElement, callback: (() => void) |
 
 	toast.classList.remove('is-visible');
 
-	setTimeout(() => {
+	const removal = setTimeout(() => {
 		toast.remove();
+		SPLASH.timers?.delete(toastId);
 
 		if (SPLASH.toasts) {
 			SPLASH.toasts.delete(toastId);
@@ -233,6 +249,7 @@ const hideToast = (toastId: string, toast: HTMLElement, callback: (() => void) |
 			callback();
 		}
 	}, 220);
+	SPLASH.timers?.set(toastId, removal);
 };
 
 const scheduleHide = (toastId: string, toast: HTMLElement, duration: number, callback: (() => void) | null = null) => {
@@ -311,7 +328,7 @@ export const setupSplash = () => {
 		setToastState(toast, state);
 		const payload = resolveToastPayload(message, options);
 		payload.meta = options.hideMeta ? null : (payload.meta || DEFAULT_META);
-		setToastContent(toast, payload);
+		setToastContent(toast, payload, options.progress);
 
 		updateWrapperState();
 

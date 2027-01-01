@@ -14,40 +14,6 @@ type TerminalToastArgs = {
 	tag?: ToastTag;
 };
 
-type InPageFetchResultArgs = {
-	started: boolean;
-	tag: ToastTag;
-};
-
-const getOptionTag = (options: any, fallbackTag: ToastTag, isProgressToast: boolean) => {
-	if (isProgressToast) return null;
-	if (Object.hasOwn(options, 'tag')) {
-		return options.tag;
-	}
-	return fallbackTag || null;
-};
-
-const renderToast = ({
-	toastId,
-	fallbackTag,
-	message,
-	options = {}
-}: {
-	toastId: string;
-	fallbackTag: ToastTag;
-	message: any;
-	options?: any;
-}) => {
-	const isProgressToast = !!options.sticky || !!options.spinner;
-	const tag = getOptionTag(options, fallbackTag, isProgressToast);
-
-	return SPLASH.message(message, {
-		id: toastId,
-		tag,
-		...options
-	});
-};
-
 const getDisplayName = (value: string) => {
 	if (!value) return 'video';
 	const trimmed = String(value).trim();
@@ -68,115 +34,61 @@ export const createDownloadToastPresenter = ({
 }) => {
 	const displayName = getDisplayName(filename);
 
+	const showDownloading = (progress?: number) => SPLASH.message({
+		title: 'Downloading',
+		detail: displayName
+	}, {
+		id: toastId,
+		sticky: true,
+		spinner: progress === undefined,
+		hideMeta: true,
+		progress
+	});
+
 	return {
 		toastId,
-		filename,
-		sourceTag,
-		getDisplayName,
-		showDownloading: () => {
-			return renderToast({
-				toastId,
-				fallbackTag: sourceTag,
-				message: {
-					title: 'Downloading',
-					detail: displayName
-				},
-				options: {
-					state: 0,
-					sticky: true,
-					spinner: true
-				}
-			});
-		},
-		showDownloadStartedInBrowser: () => {
+		showDownloading,
+		showBlockedNoTabFallback: () => SPLASH.message({
+			title: 'Download blocked',
+			detail: 'TikTok blocked this download attempt. Try again in a moment.'
+		}, {
+			id: toastId,
+			duration: 6500,
+			state: 3,
+			hideMeta: true,
+			tag: sourceTag
+		}),
+		showRetryingInPageFetch: () => SPLASH.message({
+			title: 'Retrying download',
+			detail: displayName
+		}, {
+			id: toastId,
+			sticky: true,
+			spinner: true,
+			hideMeta: true
+		}),
+		showUnconfirmed: (tag: ToastTag) => SPLASH.message({
+			title: 'Check Downloads',
+			detail: displayName,
+			meta: 'Save could not be confirmed.'
+		}, {
+			id: toastId,
+			duration: 6500,
+			state: 2,
+			tag
+		}),
+		showTerminalStatus: ({ isComplete, error, tag }: TerminalToastArgs) => {
+			const cancelled = error === 'USER_CANCELED';
 			return SPLASH.message({
-				title: 'Download started',
-				detail: displayName,
-				meta: 'Finishing in browser...'
+				title: isComplete ? 'Download complete' : cancelled ? 'Download cancelled' : 'Download failed',
+				detail: displayName
 			}, {
 				id: toastId,
-				state: 0,
-				sticky: false,
-				spinner: false,
-				duration: 7000,
-				hideMeta: false,
-				tag: null
-			});
-		},
-		showBlockedNoTabFallback: () => {
-			return renderToast({
-				toastId,
-				fallbackTag: sourceTag,
-				message: {
-					title: 'Download blocked',
-					detail: 'TikTok blocked this download attempt. Try again in a moment.'
-				},
-				options: {
-					duration: 6500,
-					state: 3,
-					hideMeta: true,
-					sticky: false,
-					spinner: false
-				}
-			});
-		},
-		showRetryingInPageFetch: () => {
-			return SPLASH.message({
-				title: 'Retrying download',
-				detail: displayName,
-				meta: 'Fetching video data...'
-			}, {
-				id: toastId,
-				state: 0,
-				sticky: true,
-				spinner: true,
-				hideMeta: false,
-				tag: null
-			});
-		},
-		showInPageFetchResult: ({
-			started,
-			tag
-		}: InPageFetchResultArgs) => {
-			return renderToast({
-				toastId,
-				fallbackTag: sourceTag,
-				message: {
-					title: started ? 'Download triggered' : 'Download failed',
-					detail: displayName,
-					meta: started ? 'Saved to Downloads (no subfolder).' : 'Retry failed. Try again in a moment.'
-				},
-				options: {
-					duration: started ? 4800 : 6500,
-					state: started ? 1 : 3,
-					hideMeta: !started,
-					sticky: false,
-					spinner: false,
-					tag
-				}
-			});
-		},
-		showTerminalStatus: ({
-			isComplete,
-			error,
-			tag
-		}: TerminalToastArgs) => {
-			return renderToast({
-				toastId,
-				fallbackTag: sourceTag,
-				message: {
-					title: isComplete ? 'Download complete' : 'Download failed',
-					detail: displayName,
-					meta: isComplete ? null : (error ? String(error) : 'Try again in a moment.')
-				},
-				options: {
-					state: isComplete ? 1 : 3,
-					sticky: false,
-					spinner: false,
-					duration: isComplete ? 3500 : 6500,
-					hideMeta: !isComplete,
-					tag
-				}
+				state: isComplete ? 1 : cancelled ? 2 : 3,
+				progress: isComplete ? 100 : undefined,
+				duration: isComplete ? 3500 : 6500,
+				hideMeta: !isComplete,
+				tag: tag ?? sourceTag
 			});
 		}
 	};

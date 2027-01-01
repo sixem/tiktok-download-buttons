@@ -53,7 +53,7 @@ export const executeFirefoxDownload = async ({
 			itemId: response.itemId,
 			session: {
 				objectUrl: null,
-				startedAtMs: Date.now(),
+				onProgress: toastPresenter.showDownloading,
 				toastId,
 				filename,
 				sourceTag,
@@ -67,7 +67,6 @@ export const executeFirefoxDownload = async ({
 			itemId: response.itemId
 		});
 
-		toastPresenter.showDownloadStartedInBrowser();
 		return;
 	}
 
