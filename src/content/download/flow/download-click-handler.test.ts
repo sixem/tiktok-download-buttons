@@ -149,6 +149,25 @@ describe('download click handling', () => {
 		}
 	});
 
+	it('keeps preview cancellation effective through late metadata resolution', async () => {
+		const button = document.createElement('a');
+		button.setAttribute('video-id', '888');
+		TTDB.LOG = { ns: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) } as any;
+		SPLASH.message = vi.fn();
+		mocks.startDownload.mockClear();
+		mocks.getStoredSetting.mockResolvedValue(null);
+		vi.mocked(waitForPreviewUrl).mockResolvedValueOnce(null);
+		mocks.resolveDownloadAttempt.mockResolvedValueOnce({ needsPreviewWait: true })
+			.mockImplementationOnce(async () => {
+				await vi.mocked(SPLASH.message).mock.lastCall[1].onCancel();
+				return { videoUrl: 'https://example.com/late.mp4', filename: 'late.mp4', source: 'dom' };
+			});
+		const click = createDownloadClickHandler(button, { id: '888', videoApiId: '888', user: 'creator', url: null });
+		await click(new MouseEvent('click'));
+		expect(mocks.startDownload).not.toHaveBeenCalled();
+		expect(SPLASH.message).toHaveBeenLastCalledWith('Download cancelled', expect.objectContaining({ state: 2 }));
+	});
+
 	it('blocks repeated clicks until the browser responds and recovers from a failed start', async () => {
 		const button = document.createElement('a');
 		const click = createDownloadClickHandler(button, { id: '123', url: null, user: 'creator' });

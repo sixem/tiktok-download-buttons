@@ -10,21 +10,23 @@ describe('Firefox video progress', () => {
 	const request = { url: 'https://www.tiktok.com/video.mp4', filename: 'video.mp4', sourceTag: 'DOM' } as const;
 	let status: (message: unknown) => void;
 	let found: boolean;
+	const downloads = vi.fn();
 	const toast = () => vi.mocked(SPLASH.message).mock.lastCall;
 
 	beforeEach(() => {
 		setupStringUtils();
 		found = true;
+		downloads.mockClear();
 		SPLASH.message = vi.fn();
 		TTDB.LOG = { ns: () => ({ info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(), log: vi.fn() }) };
 		vi.stubGlobal('__ttdbDownloadStatusListenerInstalled', false);
 		vi.stubGlobal('chrome', {
 			runtime: {
 				onMessage: { addListener: (fn) => { status = fn; } },
-				sendMessage: ({ task }, reply) => {
-					if (task === 'runtimeInfo') reply({ isFirefox: true });
-					if (task === 'fileDownload') reply({ success: found, itemId: 1 });
-					if (task === 'watchBlobDownload') reply({ success: found, itemId: 2 });
+				sendMessage: (message, reply) => {
+					if (message.task === 'runtimeInfo') return reply({ isFirefox: true });
+					downloads(message);
+					reply({ success: found, itemId: downloads.mock.calls.length });
 				}
 			},
 			storage: { local: { get: (_, reply) => reply({}) } }
@@ -38,6 +40,7 @@ describe('Firefox video progress', () => {
 	afterEach(() => {
 		vi.useRealTimers();
 		vi.restoreAllMocks();
+		vi.mocked(attemptBlobAnchorDownload).mockClear();
 		vi.unstubAllGlobals();
 	});
 
@@ -55,6 +58,22 @@ describe('Firefox video progress', () => {
 		status({ task: 'downloadStatus', itemId: 2, state: 'complete' });
 		expect(toast()[1]).toMatchObject({ id, state: 1, progress: 100, tag: 'DOM->BLOB' });
 		expect(URL.revokeObjectURL).toHaveBeenCalledOnce();
+	});
+
+	it('tries a new native link before falling back to the page for a second rejection', async () => {
+		const fresh = 'https://v.tiktokcdn.com/fresh.mp4?item_id=123';
+		const item = { id: '123', video: { playAddr: fresh } };
+		vi.mocked(fetch).mockResolvedValueOnce(Response.json({ itemInfo: { itemStruct: item } }));
+		await startDownload({ ...request, context: { videoId: '123' } });
+		status({ task: 'downloadStatus', itemId: 1, state: 'error', error: 'SERVER_FORBIDDEN' });
+		await vi.waitFor(() => expect(downloads).toHaveBeenCalledTimes(2));
+		expect(downloads).toHaveBeenLastCalledWith(expect.objectContaining({ url: fresh, filename: request.filename }));
+		status({ task: 'downloadStatus', itemId: 2, state: 'error', error: 'SERVER_FORBIDDEN' });
+		await vi.waitFor(() => expect(attemptBlobAnchorDownload).toHaveBeenCalledOnce());
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(fetch).toHaveBeenLastCalledWith(fresh, expect.anything());
+		status({ task: 'downloadStatus', itemId: 3, state: 'complete' });
+		expect(toast()[1]).toMatchObject({ progress: 100 });
 	});
 
 	it('never claims success if the browser cannot confirm the anchor download', async () => {

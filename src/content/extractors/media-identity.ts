@@ -10,11 +10,20 @@ export const matchesPostId = (post, expected: string, allowMissing = false) => {
 
 // Signed media URLs sometimes omit the post ID. If present, every explicit
 // ID must agree. Compare as strings because TikTok IDs exceed 53 bits.
+const mediaIds = (url: URL) => ['item_id', 'itemId', 'aweme_id'].flatMap(key => url.searchParams.getAll(key));
+
+export const getMediaPostId = (value: string) => {
+	try {
+		const ids = mediaIds(new URL(value));
+		return ids.length && ids.every(id => /^\d+$/.test(id) && id === ids[0]) ? ids[0] : null;
+	} catch { return null; }
+};
+
 export const readMediaIdentity = (url: URL) => {
-	const ids = ['item_id', 'itemId', 'aweme_id'].flatMap(key => url.searchParams.getAll(key));
+	const ids = mediaIds(url);
 	if (ids.some(value => !/^\d+$/.test(value) || value !== ids[0])) return null;
 
-	const expires = url.searchParams.getAll('expire');
+	const expires = ['expire', 'x-expires', 'X-Expires'].flatMap(key => url.searchParams.getAll(key));
 	if (expires.length > 1) return null;
 	const expireMs = expires.length ? Number(expires[0]) * 1000 : null;
 	if (expireMs !== null && (!Number.isSafeInteger(expireMs) || expireMs <= Date.now() + PREVIEW_CACHE.expirySafetyBufferMs)) {

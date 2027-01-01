@@ -14,6 +14,10 @@ export const TTDB_OPTIONS = {
 		type: 'text',
 		default: ''
 	},
+	'download-show-speed': {
+		type: 'toggle',
+		default: false
+	},
 	// Default naming aims to be useful even without API data.
 	'download-naming-template': {
 		type: 'text',

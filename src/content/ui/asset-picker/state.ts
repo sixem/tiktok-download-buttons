@@ -20,6 +20,7 @@ export type OpenAssetPickerOptions = {
 	hint?: string;
 	primaryLabel?: string;
 	closeOnPrimary?: boolean;
+	onZip?: (selectedAssets: PickerAsset[]) => void;
 	onPrimary?: (selectedAssets: PickerAsset[]) => void;
 };
 
@@ -42,6 +43,7 @@ export type AssetPickerDom = {
 	clearAllButton: HTMLButtonElement;
 	closeButton: HTMLButtonElement;
 	cancelButton: HTMLButtonElement;
+	zipButton: HTMLButtonElement;
 	primaryButton: HTMLButtonElement;
 };
 
@@ -63,6 +65,7 @@ export const assetPickerState: {
 	isOpen: boolean;
 	keydownBound: boolean;
 	domListenersBound: boolean;
+	onZip: OpenAssetPickerOptions['onZip'] | null;
 	onPrimary: ((selectedAssets: PickerAsset[]) => void) | null;
 	primaryLabel: string;
 	closeOnPrimary: boolean;
@@ -73,6 +76,7 @@ export const assetPickerState: {
 	isOpen: false,
 	keydownBound: false,
 	domListenersBound: false,
+	onZip: null,
 	onPrimary: null,
 	primaryLabel: DEFAULT_PRIMARY_LABEL,
 	closeOnPrimary: true

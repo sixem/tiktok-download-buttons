@@ -40,6 +40,7 @@ describe('Chromium download destinations', () => {
 	});
 
 	afterEach(() => {
+		vi.useRealTimers();
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});
@@ -51,6 +52,23 @@ describe('Chromium download destinations', () => {
 		finish(1);
 		expect(fetch).not.toHaveBeenCalled();
 		expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+	});
+
+	it('aborts a page transfer on Cancel without requesting a browser save', async () => {
+		let signal: AbortSignal;
+		vi.mocked(fetch).mockImplementationOnce(async (_, init) => {
+			signal = init.signal;
+			return new Promise((_, reject) => {
+				signal.addEventListener('abort', () => reject(signal.reason));
+			});
+		});
+		const pending = startDownload({ url: 'https://www.tiktok.com/test.mp4', filename, sourceTag: 'DOM' });
+		await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+		await vi.mocked(SPLASH.message).mock.lastCall[1].onCancel();
+		await pending;
+		expect(signal.aborted).toBe(true);
+		expect(download).not.toHaveBeenCalled();
+		expect(vi.mocked(SPLASH.message).mock.lastCall[0]).toMatchObject({ title: 'Download cancelled' });
 	});
 
 	it('keeps a single sticky toast while saving, ignoring late updates and unrelated items', async () => {
@@ -78,6 +96,75 @@ describe('Chromium download destinations', () => {
 		expect(SPLASH.message).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Download cancelled' }),
 			expect.objectContaining({ state: 2, progress: undefined }));
 		expect(URL.revokeObjectURL).toHaveBeenCalledOnce();
+	});
+
+	it('refreshes a rejected signed URL once using the original post ID and no cached metadata', async () => {
+		const videoId = '7329999888777666555';
+		const url = `https://v.tiktokcdn.com/old.mp4?item_id=${videoId}`;
+		const fresh = `https://v.tiktokcdn.com/fresh.mp4?item_id=${videoId}`;
+		const item = { id: videoId, video: { playAddr: [url, fresh] } };
+		vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }))
+			.mockResolvedValueOnce(Response.json({ itemInfo: { itemStruct: item } }));
+		await startDownload({ url, filename, sourceTag: 'API', context: { videoId } });
+		expect(vi.mocked(fetch).mock.calls.map(([src]) => src)).toEqual([
+			url, `https://www.tiktok.com/api/item/detail/?aid=1988&itemId=${videoId}`, fresh
+		]);
+		expect(vi.mocked(fetch).mock.calls[1][1]).toMatchObject({ cache: 'no-store' });
+		expect(download).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ filename, subFolder: folder }));
+		finish(1, 'SERVER_FORBIDDEN');
+		expect(fetch).toHaveBeenCalledTimes(3);
+	});
+
+	it('skips an already expired URL and never falls back to a different post', async () => {
+		const url = 'https://v.tiktokcdn.com/old.mp4?expire=1';
+		const wrong = { id: '456', video: { playAddr: 'https://v.tiktokcdn.com/wrong.mp4' } };
+		vi.mocked(fetch).mockResolvedValueOnce(Response.json({ itemInfo: { itemStruct: wrong } }));
+		await startDownload({ url, filename, sourceTag: 'DOM', context: { videoId: '123' } });
+		expect(vi.mocked(fetch).mock.calls.some(([src]) => String(src).endsWith('.mp4') || src === url)).toBe(false);
+		expect(download).not.toHaveBeenCalled();
+		expect(vi.mocked(SPLASH.message).mock.lastCall[0]).toMatchObject({ title: 'Download link expired' });
+	});
+
+	it('offers a manual retry after a frozen in-page transfer, reusing the same path and toast', async () => {
+		vi.useFakeTimers();
+		vi.mocked(fetch).mockImplementationOnce((_, { signal }) =>
+			new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))));
+		const pending = startDownload({ url: 'https://www.tiktok.com/clip.mp4', filename, sourceTag: 'DOM' });
+		await vi.advanceTimersByTimeAsync(61_000);
+		await pending;
+		const [message, options] = vi.mocked(SPLASH.message).mock.lastCall;
+		expect(message).toMatchObject({ title: 'Download stalled' });
+		expect(download).not.toHaveBeenCalled();
+		folder = 'Changed';
+		await options.onRetry();
+		expect(download).toHaveBeenCalledWith(expect.objectContaining({ subFolder: 'TikTok/Clips', filename }));
+		finish(1);
+		expect(vi.mocked(SPLASH.message).mock.lastCall[1]).toMatchObject({ id: options.id, progress: 100 });
+	});
+
+	it('uses the native path for large videos and waits for the cancelled item before retrying', async () => {
+		const url = 'https://v.tiktokcdn.com/video.mp4';
+		const expectedSize = 128 * 1024 * 1024;
+		vi.mocked(fetch).mockImplementation(async () => new Response(new ReadableStream(), {
+			headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(expectedSize) }
+		}));
+		await startDownload({ url, filename, sourceTag: 'API' });
+		expect(download).toHaveBeenCalledWith({ task: 'fileDownload', url, expectedSize, filename, subFolder: folder });
+		status({ task: 'downloadProgress', itemId: 1, percent: 40, stalled: true });
+		const [message, options] = vi.mocked(SPLASH.message).mock.lastCall;
+		expect(message).toMatchObject({ title: 'Download stalled' });
+		expect(options).toMatchObject({ sticky: true, progress: 40 });
+		status({ task: 'downloadProgress', itemId: 1, percent: 40 });
+		expect(vi.mocked(SPLASH.message).mock.lastCall[1].onRetry).toBeUndefined();
+		status({ task: 'downloadProgress', itemId: 1, percent: 45, stalled: true });
+		await vi.mocked(SPLASH.message).mock.lastCall[1].onRetry();
+		expect(download).toHaveBeenLastCalledWith({ task: 'retryStalled', itemId: 1 });
+		expect(fetch).toHaveBeenCalledOnce();
+		finish(1, 'RETRY_STALLED');
+		await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(3));
+		finish(3);
+		expect(vi.mocked(SPLASH.message).mock.lastCall[1]).toMatchObject({ id: options.id, state: 1 });
+		expect(URL.revokeObjectURL).not.toHaveBeenCalled();
 	});
 
 	it('does not save a tiny response when the CDN omits Content-Length', async () => {

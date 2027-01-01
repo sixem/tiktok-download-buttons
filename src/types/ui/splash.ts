@@ -16,6 +16,9 @@ export type SplashOptions = {
 	tag?: string | null;
 	spinner?: boolean;
 	progress?: number;
+	onCancel?: () => Promise<unknown>;
+	revealId?: number;
+	onRetry?: () => Promise<unknown>;
 	state?: number;
 	hideMeta?: boolean;
 	sticky?: boolean;

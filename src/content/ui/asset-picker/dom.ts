@@ -98,12 +98,16 @@ export const ensureAssetPickerDom = (): AssetPickerDom => {
 	const hint = createNode<HTMLParagraphElement>('p', 'ttdb_asset-picker__hint', DEFAULT_HINT);
 	const footerActions = createNode<HTMLDivElement>('div', 'ttdb_asset-picker__footer-actions');
 	const cancelButton = createNode<HTMLButtonElement>('button', 'ttdb_asset-picker__ghost', 'Close');
+	const zipButton = createNode<HTMLButtonElement>('button', 'ttdb_asset-picker__ghost', 'Download ZIP');
+	zipButton.type = 'button';
+	zipButton.hidden = true;
 	const primaryButton = createNode<HTMLButtonElement>('button', 'ttdb_asset-picker__primary', DEFAULT_PRIMARY_LABEL);
 	cancelButton.type = 'button';
 	primaryButton.type = 'button';
 	setButtonContent(cancelButton, 'Close', 'close');
 	setButtonContent(primaryButton, DEFAULT_PRIMARY_LABEL, 'download');
 	footerActions.appendChild(cancelButton);
+	footerActions.appendChild(zipButton);
 	footerActions.appendChild(primaryButton);
 	footer.appendChild(hint);
 	footer.appendChild(footerActions);
@@ -130,6 +134,7 @@ export const ensureAssetPickerDom = (): AssetPickerDom => {
 		clearAllButton,
 		closeButton,
 		cancelButton,
+		zipButton,
 		primaryButton
 	};
 

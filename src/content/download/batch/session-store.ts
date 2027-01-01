@@ -5,7 +5,7 @@
 // store decides when slots open and when a batch has settled.
 
 import type { BatchSession } from '@/content/download/batch/types';
-import { isDownloadUpdate } from '@/content/download/state/messages';
+import { isDownloadUpdate, isRejectedLink } from '@/content/download/state/messages';
 
 export type ImageBatchStore = {
 	activeBatches: Map<string, BatchSession>;
@@ -53,6 +53,9 @@ export const createBatchSession = (batchId: string, total: number): BatchSession
 	failed: 0,
 	launchComplete: false,
 	pendingItemIds: new Set(),
+	phases: new Map(),
+	stalledItemIds: new Set(),
+	retryItems: new Map(),
 	lastUpdate: Date.now(),
 	timeoutId: null
 });
@@ -123,6 +126,17 @@ export const finalizeBatchIfReady = (
 	return true;
 };
 
+export const cancelBatch = (store: ImageBatchStore, batch: BatchSession) => {
+	batch.cancelled = true;
+	clearTimeout(batch.timeoutId);
+	store.activeBatches.delete(batch.id);
+	notifyBatchSlotWaiters(store, batch.id);
+	store.batchSlotWaiters.delete(batch.id);
+	const ids = [...batch.pendingItemIds].filter(id => store.itemToBatch.get(id) === batch.id);
+	for (const id of ids) store.itemToBatch.delete(id);
+	return ids;
+};
+
 export const handleBatchTimeout = (
 	store: ImageBatchStore,
 	batchId: string,
@@ -137,6 +151,8 @@ export const handleBatchTimeout = (
 	liveBatch.failed = liveBatch.total - liveBatch.completed;
 	for (const itemId of liveBatch.pendingItemIds) store.itemToBatch.delete(itemId);
 	liveBatch.pendingItemIds.clear();
+	liveBatch.stalledItemIds.clear();
+	liveBatch.retryItems.clear();
 	notifyBatchSlotWaiters(store, batchId);
 
 	liveBatch.launchComplete = true;
@@ -158,15 +174,53 @@ export const handleDownloadStatus = (
 	const batch = store.activeBatches.get(batchId);
 	if (!batch) return false;
 	batch.lastUpdate = Date.now();
-	if (data.task === 'downloadProgress') return true;
+	const stats = batch.stats;
+	if (stats && data.bytesReceived > 0) {
+		const last = stats.byId.get(itemId) || 0;
+		stats.bytes += Math.max(0, data.bytesReceived - last);
+		stats.byId.set(itemId, data.bytesReceived);
+	}
+	if (data.task === 'downloadProgress') {
+		const phase = data.paused ? 'paused' : data.saving ? 'saving' : undefined;
+		const changed = phase !== batch.phases.get(itemId);
+		if (phase) batch.phases.set(itemId, phase);
+		else batch.phases.delete(itemId);
+		const wasStalled = batch.stalledItemIds.has(itemId);
+		if (changed || wasStalled !== !!data.stalled || (stats && data.bytesReceived > 0)) {
+			if (data.stalled) batch.stalledItemIds.add(itemId);
+			else batch.stalledItemIds.delete(itemId);
+			handlers.onProgress?.(batch);
+		}
+		return true;
+	}
 
 	store.itemToBatch.delete(itemId);
+	batch.phases.delete(itemId);
+	stats?.byId.delete(itemId);
+	batch.stalledItemIds.delete(itemId);
+	const item = batch.retryItems.get(itemId);
+	batch.retryItems.delete(itemId);
+	const rejected = !item?.refreshed && isRejectedLink(data.error);
+	if (data.state === 'error' && (data.error === 'RETRY_STALLED' || rejected) && item) {
+		// Hold the old slot until its replacement has a browser ID.
+		handlers.onProgress?.(batch);
+		void item.retry(rejected).finally(() => {
+			if (!store.activeBatches.has(batchId)) return;
+			batch.pendingItemIds.delete(itemId);
+			notifyBatchSlotWaiters(store, batchId);
+			if (!finalizeBatchIfReady(store, batchId, handlers.onFinal)) handlers.onProgress?.(batch);
+		});
+		return true;
+	}
+
 	batch.pendingItemIds.delete(itemId);
 	notifyBatchSlotWaiters(store, batchId);
 
 	if (data.state === 'complete') {
+		batch.lastCompletedId = itemId;
 		batch.completed += 1;
 	} else if (data.state === 'error') {
+		batch.lastError = data.error;
 		batch.failed += 1;
 	}
 

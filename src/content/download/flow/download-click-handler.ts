@@ -10,7 +10,6 @@ import {
 	clearButtonLoading,
 	getRuntimeInfo,
 	getStoredSetting,
-	hashString,
 	startButtonLoading
 } from '@/content/utils';
 import { DOWNLOAD_HOOK } from '@/content/download/constants';
@@ -57,13 +56,15 @@ const readButtonDownloadAttrs = (button: HTMLElement, videoData: ItemVideoData):
 
 const waitForPreviewUrlFromClick = async ({
 	attemptKey,
-	attemptId,
+	toastId,
+	preparation,
 	apiId,
 	logDownload,
 	attemptLabel
 }: {
 	attemptKey: string;
-	attemptId: number;
+	toastId: string;
+	preparation: AbortController;
 	apiId: string;
 	logDownload: any;
 	attemptLabel: string;
@@ -78,22 +79,23 @@ const waitForPreviewUrlFromClick = async ({
 	// the preview URL (often on hover). We keep messaging explicit so it doesn't feel "stuck".
 	armPreviewCapture(apiId, 'click', DOWNLOAD_HOOK.previewCaptureWindowMs);
 
-	const toastKeyHash = hashString(attemptKey) || Date.now();
-	const prepToastId = `download-prepare-${toastKeyHash}-${attemptId}`;
-
 	SPLASH.message({
 		title: 'Preparing download',
-		detail: 'Hover the video to load a preview, then wait a moment...'
+		detail: 'Hover the video to load its preview.'
 	}, {
-		id: prepToastId,
+		id: toastId,
+		onCancel: async () => {
+			preparation.abort();
+			SPLASH.message('Download cancelled', { id: toastId, state: 2 });
+		},
 		state: 0,
 		sticky: true,
 		spinner: true,
 		hideMeta: true
 	});
 
-	const waited = await waitForPreviewUrl(apiId, DOWNLOAD_HOOK.previewWaitMs)
-		.finally(() => SPLASH.dismiss(prepToastId));
+	const waited = await waitForPreviewUrl(apiId, DOWNLOAD_HOOK.previewWaitMs);
+	if (preparation.signal.aborted) return null;
 
 	if (waited) {
 		logDownload.info(`Attempt ${attemptLabel}: preview URL captured`, {
@@ -157,6 +159,8 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 	const attemptKey = String(attrs.apiId || videoData.videoApiId || videoData.id || attrs.url || 'unknown');
 	const attemptId = nextAttemptIdForKey(attemptKey);
 	const attemptLabel = `#${attemptId}`;
+	const toastId = `download-${crypto.randomUUID()}`;
+	const preparation = new AbortController();
 
 	logDownload.info(`Attempt ${attemptLabel}: start`, {
 		videoKey: attemptKey,
@@ -216,11 +220,14 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 		if (resolution.needsPreviewWait && attrs.apiId) {
 			const waitedPreviewUrl = await waitForPreviewUrlFromClick({
 				attemptKey,
-				attemptId,
+				toastId,
+				preparation,
 				apiId: attrs.apiId,
 				logDownload,
 				attemptLabel
 			});
+
+			if (preparation.signal.aborted) return;
 
 			// Firefox may mount a player on hover without exposing resource
 			// timing. Only re-read a card still bound to the original post.
@@ -248,12 +255,14 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 			});
 		}
 
+		if (preparation.signal.aborted) return;
 		if (resolution.blockedReason === 'firefox-blob') {
 			logDownload.warn(`Attempt ${attemptLabel}: blob URL blocked on Firefox`);
 			SPLASH.message({
 				title: 'Download blocked on Firefox',
 				detail: 'This video only exposed a blob URL. Hover the card to load a preview, then try again.'
 			}, {
+				id: toastId,
 				duration: 6500,
 				state: 3,
 				hideMeta: true
@@ -267,6 +276,7 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 				title: 'No downloadable video URL',
 				detail: 'Try again, or try another post.'
 			}, {
+				id: toastId,
 				duration: 6000,
 				state: 3,
 				hideMeta: true
@@ -277,6 +287,7 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 		const resolvedFilename = resolution.filename || attrs.filename;
 		if (!resolvedFilename) {
 			logDownload.warn(`Attempt ${attemptLabel}: missing filename after resolution`);
+			SPLASH.message('Missing download filename', { id: toastId, state: 3 });
 			return;
 		}
 
@@ -290,7 +301,7 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 		const downloadContext = {
 			videoKey: attemptKey,
 			source: resolution.source,
-			videoId: attrs.apiId,
+			videoId: attrs.apiId || videoData.videoApiId || videoData.videoId || null,
 			user: videoData.user || null,
 			pageUrl: getRefererCandidate(attrs.pageUrl || null)
 		};
@@ -301,15 +312,18 @@ export const createDownloadClickHandler = (button: HTMLElement, boundData: ItemV
 			url: resolution.videoUrl,
 			filename: resolvedFilename,
 			attemptId,
+			toastId,
+			preparationSignal: preparation.signal,
 			context: downloadContext,
 			sourceTag: sourceTags[resolution.source ?? 'dom']
 		});
 	} catch (error) {
+		if (preparation.signal.aborted) return;
 		logDownload.error('Could not prepare the download', error);
 		SPLASH.message({
 			title: 'Could not start download',
 			detail: 'Try again. If the extension was updated, refresh this tab.'
-		}, { duration: 6000, state: 3, hideMeta: true });
+		}, { id: toastId, duration: 6000, state: 3, hideMeta: true });
 	} finally {
 		clearButtonLoading(button);
 	}

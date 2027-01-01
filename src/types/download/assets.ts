@@ -8,5 +8,6 @@ export type DownloadableImageAsset = {
 
 export type DownloadImageBatchArgs = {
 	assets: DownloadableImageAsset[];
+	postId?: string;
 	subFolder?: string | null;
 };

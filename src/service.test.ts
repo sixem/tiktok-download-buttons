@@ -10,7 +10,7 @@ describe('background download messages', () => {
 		download = vi.fn((_options, callback) => callback(42));
 		showFolder = vi.fn();
 		vi.stubGlobal('chrome', {
-			runtime: { onMessage: { addListener: (handler) => { listener = handler; } } },
+			runtime: { onConnect: { addListener: vi.fn() }, onMessage: { addListener: (handler) => { listener = handler; } } },
 			downloads: { download, showDefaultFolder: showFolder, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
 			tabs: { sendMessage: vi.fn() }
 		});
@@ -23,6 +23,80 @@ describe('background download messages', () => {
 	afterEach(() => {
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
+	});
+
+	it('only streams public image data from permitted HTTPS hosts for the ZIP fallback', async () => {
+		const connect = vi.mocked(chrome.runtime.onConnect.addListener).mock.calls[0][0];
+		const port = {
+			name: 'ttdb-zip-image', sender: { tab: { id: 2 } }, postMessage: vi.fn(),
+			onDisconnect: { addListener: vi.fn() }, onMessage: { addListener: vi.fn(), removeListener: vi.fn() }
+		};
+		vi.stubGlobal('fetch', vi.fn(async () => new Response('image', { headers: { 'content-type': 'image/webp' } })));
+		connect(port);
+		await port.onMessage.addListener.mock.lastCall[0]('https://tiktokcdn.com.other.test/x.webp');
+		expect(fetch).not.toHaveBeenCalled();
+		connect(port);
+		await port.onMessage.addListener.mock.lastCall[0]('https://p16.tiktokcdn.com/x.webp');
+		expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.any(URL),
+			expect.objectContaining({ credentials: 'omit', redirect: 'error' }));
+		expect(port.postMessage).toHaveBeenCalledWith({ chunk: btoa('image') });
+		expect(port.postMessage).toHaveBeenLastCalledWith({ done: true });
+	});
+
+	it('does not relaunch a stalled item when Cancel follows Retry before interruption', () => {
+		vi.useFakeTimers();
+		const owner = { tab: { id: 12 } };
+		chrome.downloads.search = vi.fn((_, reply) => reply([{ state: 'in_progress', bytesReceived: 3, totalBytes: 999 }]));
+		chrome.downloads.cancel = vi.fn((_, done) => done());
+		listener({ task: 'fileDownload', url: 'https://example.com/test', filename: 'test.mp4' }, owner, vi.fn());
+		vi.advanceTimersByTime(62_000);
+		listener({ task: 'retryStalled', itemId: 42 }, owner, vi.fn());
+		listener({ task: 'cancelDownload', itemId: 42 }, owner, vi.fn());
+		const changed = vi.mocked(chrome.downloads.onChanged.addListener).mock.calls[0][0];
+		changed({ id: 42, state: { current: 'interrupted' } });
+		expect(chrome.downloads.cancel).toHaveBeenCalledOnce();
+		expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(12, expect.objectContaining({ error: 'USER_CANCELED' }),
+			expect.any(Function));
+	});
+
+	it('scopes cancel and reveal to the originating tab and reveals the final nested file by ID', () => {
+		const owner = { tab: { id: 5 } };
+		const other = { tab: { id: 6 } };
+		chrome.downloads.show = vi.fn();
+		chrome.downloads.cancel = vi.fn((_, done) => done());
+		listener({ task: 'fileDownload', filename: 'clip.mp4', subFolder: 'music/live', url: 'https://example.com/a' }, owner, vi.fn());
+		expect(download.mock.calls[0][0].filename).toBe('music/live/clip.mp4');
+		const cancel = { task: 'cancelDownload', itemId: 42 };
+		const reveal = { task: 'fileShow', itemId: 42 };
+		listener(cancel, other, vi.fn());
+		listener(reveal, owner, vi.fn());
+		expect(chrome.downloads.cancel).not.toHaveBeenCalled();
+		expect(chrome.downloads.show).not.toHaveBeenCalled();
+		listener(cancel, owner, vi.fn());
+		const changed = vi.mocked(chrome.downloads.onChanged.addListener).mock.calls[0][0];
+		changed({ id: 42, state: { current: 'complete' } });
+		listener(cancel, owner, vi.fn());
+		listener(reveal, other, vi.fn());
+		expect(chrome.downloads.cancel).toHaveBeenCalledExactlyOnceWith(42, expect.any(Function));
+		expect(chrome.downloads.show).not.toHaveBeenCalled();
+		listener(reveal, owner, vi.fn());
+		expect(chrome.downloads.show).toHaveBeenCalledExactlyOnceWith(42);
+		expect(showFolder).not.toHaveBeenCalled();
+	});
+
+	it('creates Firefox ZIP URLs in the background and releases them on completion', () => {
+		vi.stubGlobal('browser', { runtime: { getBrowserInfo: vi.fn() } });
+		const revoke = vi.spyOn(URL, 'revokeObjectURL');
+		const archive = new Blob(['zip'], { type: 'application/zip' });
+		listener({ task: 'fileDownload', filename: 'images.zip', subFolder: 'slides', archive }, { tab: { id: 1 } }, vi.fn());
+		const { filename, url } = download.mock.calls[0][0];
+		expect(filename).toBe('slides/images.zip');
+		expect(url).toMatch(/^blob:/);
+		expect(revoke).not.toHaveBeenCalled();
+		const changed = vi.mocked(chrome.downloads.onChanged.addListener).mock.calls[0][0];
+		changed({ id: 42, state: { current: 'complete' } });
+		expect(revoke).toHaveBeenCalledExactlyOnceWith(url);
+		revoke.mockRestore();
 	});
 
 	it('reports changed percentages to the originating tab and stops checking on completion', () => {
@@ -42,7 +116,7 @@ describe('background download messages', () => {
 		item.bytesReceived = 128;
 		vi.advanceTimersByTime(400);
 		expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(3, {
-			task: 'downloadProgress', itemId: 42, percent: 99
+			task: 'downloadProgress', itemId: 42, percent: 99, saving: true
 		}, expect.any(Function));
 		item.state = 'complete';
 		vi.advanceTimersByTime(20_000);
@@ -51,6 +125,72 @@ describe('background download messages', () => {
 			task: 'downloadStatus', itemId: 42, state: 'complete'
 		}, expect.any(Function));
 		expect(chrome.downloads.onChanged.removeListener).toHaveBeenCalledOnce();
+	});
+
+	it.each([true, false])('detects stalled bytes independently of heartbeats, then clears the warning (image %s)', (image) => {
+		vi.useFakeTimers();
+		const item = { id: 42, state: 'in_progress', bytesReceived: 5, totalBytes: -1, paused: true };
+		chrome.downloads.search = vi.fn((_, reply) => reply([item]));
+		listener({ task: 'fileDownload', image, url: 'https://example.com/file', filename: 'file' }, { tab: { id: 3 } }, vi.fn());
+		const updates = () => vi.mocked(chrome.tabs.sendMessage).mock.calls.map(([, payload]) => payload);
+		vi.advanceTimersByTime(120_000);
+		expect(updates().at(-1)).toMatchObject({ itemId: 42, paused: true });
+		item.paused = false;
+		for (let i = 0; i < 3; i++) {
+			vi.advanceTimersByTime(50_000);
+			item.bytesReceived++;
+		}
+		expect(updates().some(msg => msg.stalled)).toBe(false);
+		vi.advanceTimersByTime(70_000);
+		expect(updates().at(-1)).toMatchObject({ itemId: 42, stalled: true });
+		item.bytesReceived++;
+		vi.advanceTimersByTime(5500);
+		expect(updates().at(-1).stalled).toBeUndefined();
+	});
+
+	it('rechecks tab ownership, activity and cancellation before authorizing exactly one replacement', () => {
+		vi.useFakeTimers();
+		const item = { id: 42, state: 'in_progress', bytesReceived: 0, totalBytes: 100 };
+		chrome.downloads.search = vi.fn((_, reply) => reply([item]));
+		chrome.downloads.cancel = vi.fn((_, reply) => reply());
+		const sender = { tab: { id: 3 } };
+		const retry = { task: 'retryStalled', itemId: 42 };
+		const reply = vi.fn();
+		listener({ task: 'fileDownload', url: 'https://example.com/file', filename: 'file' }, sender, vi.fn());
+		listener(retry, sender, reply);
+		vi.advanceTimersByTime(61_000);
+		listener(retry, { tab: { id: 9 } }, reply);
+		item.bytesReceived = 1;
+		listener(retry, sender, reply);
+		expect(chrome.downloads.cancel).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(61_000);
+		listener(retry, sender, reply);
+		listener(retry, sender, reply);
+		expect(chrome.downloads.cancel).toHaveBeenCalledExactlyOnceWith(42, expect.any(Function));
+		const changed = vi.mocked(chrome.downloads.onChanged.addListener).mock.calls[0][0];
+		changed({ id: 42, state: { current: 'interrupted' }, error: { current: 'USER_CANCELED' } });
+		expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(3, {
+			task: 'downloadStatus', itemId: 42, state: 'error', error: 'RETRY_STALLED'
+		}, expect.any(Function));
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it.each([
+		[4096, 'video/mp4', 'complete'],
+		[4, 'video/mp4', 'error'],
+		[4096, 'text/html', 'error']
+	])('checks the final native video size and type (%s, %s)', (fileSize, mime, state) => {
+		vi.useFakeTimers();
+		const item = { id: 42, state: 'complete', fileSize, mime };
+		chrome.downloads.search = vi.fn((_, reply) => reply([item]));
+		listener({ task: 'fileDownload', url: 'https://example.com/video', filename: 'clip.mp4', expectedSize: 4096 },
+			{ tab: { id: 3 } }, vi.fn());
+		const changed = vi.mocked(chrome.downloads.onChanged.addListener).mock.calls[0][0];
+		changed({ id: 42, state: { current: 'complete' } });
+		expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(500);
+		expect(chrome.tabs.sendMessage).toHaveBeenCalledExactlyOnceWith(3,
+			expect.objectContaining({ task: 'downloadStatus', state }), expect.any(Function));
 	});
 
 	it('discards an in-flight lookup when cancellation wins the race', () => {

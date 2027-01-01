@@ -189,6 +189,7 @@ body.ttdb_asset-picker-open {
     div.ttdb_asset-picker__control-buttons,
     div.ttdb_asset-picker__footer-actions {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 8px;
     }
@@ -204,6 +205,7 @@ body.ttdb_asset-picker-open {
     }
 
     button.ttdb_asset-picker__ghost {
+        &[hidden] { display: none; }
         background: $ghost-bg;
         border-color: $ghost-border;
         color: #d4dae7;

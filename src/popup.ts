@@ -92,7 +92,10 @@ window.addEventListener('DOMContentLoaded', async () => {
 		const schema = TTDB_OPTIONS[key];
 		const rawValue = stored ? stored[key] : undefined;
 
-		if (schema.type !== 'text') continue;
+		if (schema.type === 'toggle') {
+			input.checked = typeof rawValue === 'boolean' ? rawValue : schema.default;
+			continue;
+		}
 
 		const value = typeof rawValue === 'string' ? rawValue : String(schema.default ?? '');
 		input.value = value;
@@ -125,6 +128,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
 		await storageSet({
 			'download-subfolder-path': subfolder,
+			'download-show-speed': !!getInputElement('download-show-speed')?.checked,
 			'download-naming-template': namingTemplate
 		});
 
@@ -137,6 +141,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 			resetPayload[key] = TTDB_OPTIONS[key].default;
 
 			const input = getInputElement(key);
+			if (input && TTDB_OPTIONS[key].type === 'toggle') input.checked = !!TTDB_OPTIONS[key].default;
 			if (input && TTDB_OPTIONS[key].type === 'text') {
 				input.value = String(TTDB_OPTIONS[key].default ?? '');
 			}

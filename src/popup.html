@@ -44,6 +44,14 @@
                 <div class="filenamePreview"><span>Example:</span> <output id="naming-preview" aria-live="polite"></output></div>
             </section>
 
+            <section class="card">
+                <label class="toggle">
+                    <input id="download-show-speed" type="checkbox">
+                    <span class="toggle__ui" aria-hidden="true"></span>
+                    <span class="toggle__label">Show download speed and time remaining</span>
+                </label>
+            </section>
+
             <section class="card card--support">
                 <div class="card__header">
                     <h3>Support</h3>
@@ -70,7 +78,7 @@
             <div class="popupModal__backdrop" data-reset-cancel aria-hidden="true"></div>
             <div class="popupModal__panel" role="dialog" aria-modal="true" aria-labelledby="resetTitle">
                 <h2 class="popupModal__title" id="resetTitle">Reset settings?</h2>
-                <p class="popupModal__text">This will restore Subfolder and Naming back to their defaults.</p>
+                <p class="popupModal__text">This will restore all download settings to their defaults.</p>
                 <div class="popupModal__actions">
                     <button class="popupModal__button popupModal__button--danger" type="button" data-reset-confirm>Reset</button>
                     <button class="popupModal__button" type="button" data-reset-cancel>Cancel</button>

@@ -7,12 +7,18 @@ export type DownloadStatusMessage = {
 	itemId: number;
 	state: DownloadStatusState;
 	error?: unknown;
+	bytesReceived?: number;
 };
 
 export type DownloadProgressMessage = {
 	task: 'downloadProgress';
 	itemId: number;
 	percent: number | null;
+	stalled?: boolean;
+	paused?: boolean;
+	saving?: boolean;
+	bytesReceived?: number;
+	totalBytes?: number;
 };
 
 export type DownloadStartResponse = {

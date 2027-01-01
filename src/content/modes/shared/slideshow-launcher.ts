@@ -55,8 +55,15 @@ export const attachSlideshowLauncher = ({
 			urls: imageUrls
 		});
 
+		// Capture the photo post at click time. A reused viewer may change
+		// posts while the picker is open or a batch is still downloading.
+		const links = [...root.querySelectorAll<HTMLAnchorElement>('a[href*="/photo/"]')];
+		const ids = new Set(links.map(link => /^\/@[^/]+\/photo\/(\d+)/.exec(link.pathname)?.[1]).filter(Boolean));
+		const current = /^\/@[^/]+\/photo\/(\d+)/.exec(window.location.pathname)?.[1];
+		if (current) ids.add(current);
 		openSlideshowPicker({
 			imageUrls,
+			postId: ids.size === 1 ? ids.values().next().value : undefined,
 			assetIdPrefix: pickerPrefix
 		});
 	});

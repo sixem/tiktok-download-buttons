@@ -4,10 +4,12 @@
 // This keeps call-sites small and prevents drift between modes.
 
 import { downloadImageBatch } from '@/content/download/batch/image-batch-coordinator';
+import { downloadSlideshowZip } from '@/content/download/batch/zip-download';
 import { openAssetPickerModal } from '@/content/ui/asset-picker-modal';
 
 type OpenSlideshowPickerArgs = {
 	imageUrls: string[];
+	postId?: string;
 	assetIdPrefix: string;
 	title?: string;
 	subtitle?: string;
@@ -17,7 +19,7 @@ type OpenSlideshowPickerArgs = {
 
 const DEFAULT_TITLE = 'Select images';
 const DEFAULT_SUBTITLE = 'Choose which images to keep selected for download.';
-const DEFAULT_HINT = 'Select one or more images, then click Download selected.';
+const DEFAULT_HINT = 'Save as individual images or one ZIP.';
 const DEFAULT_PRIMARY_LABEL = 'Download selected';
 const DEFAULT_LABEL_PREFIX = 'Image';
 
@@ -31,6 +33,7 @@ const buildSlideshowAssets = (imageUrls: string[], assetIdPrefix: string) => {
 
 export const openSlideshowPicker = ({
 	imageUrls,
+	postId,
 	assetIdPrefix,
 	title = DEFAULT_TITLE,
 	subtitle = DEFAULT_SUBTITLE,
@@ -47,11 +50,8 @@ export const openSlideshowPicker = ({
 		subtitle,
 		hint,
 		primaryLabel,
-		onPrimary: (selectedAssets) => {
-			downloadImageBatch({
-				assets: selectedAssets
-			});
-		}
+		onZip: assets => downloadSlideshowZip({ assets, postId }),
+		onPrimary: assets => downloadImageBatch({ assets, postId })
 	});
 
 	return true;

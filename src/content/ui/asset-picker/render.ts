@@ -45,6 +45,7 @@ export const updateStatus = () => {
 	dom.status.textContent = `${selectedCount}/${total} selected`;
 	dom.selectAllButton.disabled = total === 0 || allSelected;
 	dom.clearAllButton.disabled = total === 0 || noneSelected;
+	dom.zipButton.disabled = total === 0 || noneSelected;
 	dom.primaryButton.disabled = total === 0 || noneSelected;
 
 	const primaryLabelBase = assetPickerState.primaryLabel || DEFAULT_PRIMARY_LABEL;

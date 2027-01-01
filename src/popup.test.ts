@@ -29,6 +29,12 @@ describe('filename preview', () => {
 		if (!input || !preview || !reset) throw new Error('Missing popup controls');
 		await vi.waitFor(() => expect(preview.textContent).toBe('creator - A video caption.mp4'));
 
+		const speed = document.querySelector<HTMLInputElement>('#download-show-speed');
+		expect(speed.checked).toBe(false);
+		speed.click();
+		document.querySelector<HTMLButtonElement>('#settings-save').click();
+		expect(mocks.storageSet).toHaveBeenCalledWith(expect.objectContaining({ 'download-show-speed': true }));
+
 		input.value = '{desc} - {uploader}.MP4';
 		input.dispatchEvent(new Event('input'));
 		expect(preview.textContent).toBe('A video caption - creator.MP4');
@@ -42,5 +48,6 @@ describe('filename preview', () => {
 		reset.click();
 		await vi.waitFor(() => expect(preview.textContent).toBe('creator - 7234567890123456789.mp4'));
 		expect(input.value).toBe('{uploader} - {id}');
+		expect(speed.checked).toBe(false);
 	}, 15000);
 });

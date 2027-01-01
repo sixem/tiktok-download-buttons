@@ -8,7 +8,8 @@
 
 import { getWebApiData } from '@/content/api/web-detail';
 import { getItemDetailApiData } from '@/content/api/item-detail';
-import { isUsableVideoUrl } from '@/content/extractors/media-identity';
+import { discardPreviewUrl } from '@/content/download/state/preview-url-cache';
+import { isUsableVideoUrl, matchesPostId } from '@/content/extractors/media-identity';
 import { isBlobUrl } from '@/content/utils';
 import { getFileNameTemplate } from '@/content/download/filename';
 
@@ -53,7 +54,8 @@ export type ResolveDownloadAttemptResult = {
 	blockedReason: 'firefox-blob' | null;
 };
 
-const getWebVideoUrl = (webData: any, apiId: string | null) => {
+const getWebVideoUrl = (webData: any, apiId: string | null, rejectedUrl?: string) => {
+	if (apiId && !matchesPostId(webData, apiId, true)) return null;
 	const video = webData?.video ? webData.video : null;
 	if (!video) return null;
 
@@ -70,7 +72,7 @@ const getWebVideoUrl = (webData: any, apiId: string | null) => {
 			: candidate?.urlList || candidate?.url_list || [];
 		if (!Array.isArray(values)) continue;
 		for (const value of values) {
-			if (isUsableVideoUrl(value, apiId)) return value;
+			if (value !== rejectedUrl && isUsableVideoUrl(value, apiId)) return value;
 		}
 	}
 
@@ -98,21 +100,17 @@ const mergeMetadata = (previous, incoming) => {
 const resolveApiSource = async ({
 	videoData,
 	apiId,
-	pageUrl
+	pageUrl,
+	fresh
 }: {
 	videoData: any;
 	apiId: string | null;
 	pageUrl: string | null;
+	fresh: boolean;
 }): Promise<ApiResolution> => {
 	let metadata: any = null;
 	try {
-		const webData = await getWebApiData({
-			...videoData,
-			...{
-				videoApiId: apiId,
-				pageUrl
-			}
-		});
+		const webData = await getWebApiData({ ...videoData, videoApiId: apiId, pageUrl }, fresh);
 		if (webData && typeof webData === 'object') metadata = webData;
 		const webVideoUrl = getWebVideoUrl(webData, apiId);
 		if (webVideoUrl) {
@@ -127,7 +125,7 @@ const resolveApiSource = async ({
 	}
 	if (apiId) {
 		try {
-			const itemDetailData = await getItemDetailApiData(apiId);
+			const itemDetailData = await getItemDetailApiData(apiId, fresh);
 			metadata = mergeMetadata(metadata, itemDetailData);
 			const itemDetailUrl = getWebVideoUrl(itemDetailData, apiId);
 			if (itemDetailUrl) {
@@ -143,6 +141,33 @@ const resolveApiSource = async ({
 		source: null,
 		apiData: metadata
 	};
+};
+
+// Re-resolve the original post. The active viewer and its embedded JSON may
+// already belong to another post, or still contain the rejected CDN URL.
+export const refreshVideoUrl = async (
+	{ videoId, user, pageUrl }: { videoId?: string; user?: string | null; pageUrl?: string | null },
+	rejectedUrl: string
+) => {
+	if (!videoId || !/^\d+$/.test(videoId)) return null;
+	discardPreviewUrl(videoId, rejectedUrl);
+	try {
+		const item = await getItemDetailApiData(videoId, true);
+		const url = getWebVideoUrl(item, videoId, rejectedUrl);
+		if (url) return url;
+	} catch { /* Try fresh page metadata below. */ }
+
+	const page = /^https:\/\/(?:www\.)?tiktok\.com\/@[\w.-]+\/video\/(\d+)(?:[/?#]|$)/i.exec(pageUrl || '');
+	try {
+		const data = await getWebApiData({
+			videoApiId: videoId,
+			user: /^[\w.-]+$/.test(user || '') ? user : null,
+			pageUrl: page?.[1] === videoId ? page[0].split(/[?#]/)[0] : null
+		}, true);
+		return getWebVideoUrl(data, videoId, rejectedUrl);
+	} catch {
+		return null;
+	}
 };
 
 const resolveFilename = ({
@@ -187,7 +212,9 @@ export const resolveDownloadAttempt = async ({
 	// source, keep the original metadata and avoid a second round of requests.
 	const apiResolution = candidates.previewWaitAttempted && (isUsableVideoUrl(domUrl, attrs.apiId) || getPreview())
 		? null
-		: await resolveApiSource({ videoData, apiId: attrs.apiId, pageUrl: attrs.pageUrl });
+		: await resolveApiSource({
+			videoData, apiId: attrs.apiId, pageUrl: attrs.pageUrl, fresh: candidates.previewWaitAttempted
+		});
 
 	let videoUrl: string | null = null;
 	let source: DownloadAttemptSource = null;

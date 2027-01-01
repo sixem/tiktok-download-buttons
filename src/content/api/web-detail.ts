@@ -154,7 +154,7 @@ export const webDetailHelpers = {
 	pageIdentifiesVideo
 };
 
-export const getWebApiData = (videoData) => {
+export const getWebApiData = (videoData, fresh = false) => {
 	return new Promise((resolve, reject) => {
 		const pageUrl = normalizePageUrl(videoData.pageUrl);
 		const fallbackId = pageUrl ? /\/video\/(\d+)/.exec(pageUrl)?.[1] : null;
@@ -164,7 +164,7 @@ export const getWebApiData = (videoData) => {
 			reject('No video ID found in object'); return;
 		}
 
-		const documentUD = parseRehydrationData(document);
+		const documentUD = fresh ? null : parseRehydrationData(document);
 		if (documentUD) {
 			const { status, webappDetail } = extractWebappDetail(documentUD, videoId);
 			pipe('Got web API response (document)', { status }, webappDetail);
@@ -181,7 +181,7 @@ export const getWebApiData = (videoData) => {
 				? `https://www.tiktok.com/@${videoData.user}/video/${videoId}`
 				: `https://www.tiktok.com/video/${videoId}`);
 
-		fetchMetadata(reqUrl, 'Video page').then(({ body, response }) => {
+		fetchMetadata(reqUrl, 'Video page', fresh).then(({ body, response }) => {
 			const responseUrl = response.url || reqUrl;
 			const webDocument = (new DOMParser()).parseFromString(body, 'text/html');
 			const UD = parseRehydrationData(webDocument);

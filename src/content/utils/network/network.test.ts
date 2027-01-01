@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UTIL } from '@/content/core/state';
-import { readVideoBlob, setupNetworkUtils } from '@/content/utils/network/network';
+import { DIRECT_VIDEO_BYTES, fetchVideo, readVideoBlob, setupNetworkUtils, VIDEO_IDLE_MS } from '@/content/utils/network/network';
 
 describe('video response validation', () => {
 	it('accepts a successful video stream without a Content-Length header', () => {
@@ -76,5 +76,67 @@ describe('fetched video payloads', () => {
 		const response = new Response(new Uint8Array(2048), { status: range ? 206 : 200, headers });
 		const blob = await readVideoBlob(response);
 		expect(blob?.size ?? 0).toBe(!range || range === 'bytes 0-2047/2048' ? 2048 : 0);
+	});
+});
+
+describe('video transfers', () => {
+	const url = 'https://v.tiktokcdn.com/video.mp4';
+	const headers = { 'Content-Type': 'video/mp4' };
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	it('stops before reading the body when Chromium can save a large video directly', async () => {
+		const pull = vi.fn();
+		const cancel = vi.fn();
+		const body = new ReadableStream({ pull, cancel }, { highWaterMark: 0 });
+		const expectedSize = 512 * 1024 * 1024;
+		const response = new Response(body, { headers: { ...headers, 'Content-Length': String(expectedSize) } });
+		vi.stubGlobal('fetch', vi.fn(async () => response));
+		expect(await fetchVideo(url, vi.fn(), true)).toEqual({ kind: 'direct', expectedSize });
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(pull).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		[url, false, DIRECT_VIDEO_BYTES],
+		[url, true, DIRECT_VIDEO_BYTES - 1],
+		['https://v.tiktokcdn.com.example.org/file.mp4', true, DIRECT_VIDEO_BYTES]
+	] as const)('keeps checked reads for %s (direct enabled %s, size %s)', async (src, allow, length) => {
+		const response = new Response(new Uint8Array(2048), { headers: { ...headers, 'Content-Length': String(length) } });
+		vi.stubGlobal('fetch', vi.fn(async () => response));
+		expect(await fetchVideo(src, vi.fn(), allow)).toEqual({ kind: 'invalid' });
+	});
+
+	it('aborts a hung request before headers and releases the timer', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('fetch', vi.fn((_, { signal }) =>
+			new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))));
+		const result = fetchVideo(url, vi.fn());
+		await vi.advanceTimersByTimeAsync(VIDEO_IDLE_MS);
+		expect(await result).toEqual({ kind: 'stalled' });
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it.each([null, '10000000'])('counts real bytes even when the displayed percent does not move (length %s)', async length => {
+		vi.useFakeTimers();
+		let body: ReadableStreamDefaultController<Uint8Array>;
+		const cancel = vi.fn();
+		const response = new Response(new ReadableStream({ start(controller) { body = controller; }, cancel }), {
+			headers: { ...headers, ...(length && { 'Content-Length': length }) }
+		});
+		vi.stubGlobal('fetch', vi.fn(async () => response));
+		const result = fetchVideo(url, vi.fn());
+		for (let i = 0; i < 3; i++) {
+			await vi.advanceTimersByTimeAsync(VIDEO_IDLE_MS - 1000);
+			expect(cancel).not.toHaveBeenCalled();
+			body.enqueue(new Uint8Array(1));
+		}
+		await vi.advanceTimersByTimeAsync(VIDEO_IDLE_MS + 1);
+		expect(await result).toEqual({ kind: 'stalled' });
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });

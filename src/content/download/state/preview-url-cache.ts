@@ -253,6 +253,10 @@ export const armPreviewCapture = (
 	logDebug('armed', { videoId: String(videoId), reason, windowMs });
 };
 
+export const discardPreviewUrl = (videoId: string, url: string) => {
+	if (previewUrlCache.get(videoId)?.url === url) previewUrlCache.delete(videoId);
+};
+
 export const getCachedPreviewUrl = (videoId: string) => {
 	if (!videoId) return null;
 

@@ -2,14 +2,16 @@ $splash-root: 'body > div.ttdb_splash-wrapper';
 $downloads-root: 'body > div.ttdb_downloading-active';
 
 $toast-bg-info: #000000bf;
-$toast-bg-success: #1e2a63;
+$toast-bg-success: #0c3025;
 $toast-bg-warn: #2c2000;
 $toast-bg-error: #3a0c14;
 
 $toast-dot-info: #9aa3b2;
-$toast-dot-success: #5d8bff;
+$toast-dot-success: #42df99;
 $toast-dot-warn: #ffcf4d;
 $toast-dot-error: #ff5b78;
+$toast-shadow: 0 8px 18px rgba(0, 0, 0, 0.45);
+$toast-shadow-space: 12px;
 
 @mixin ttdb-overlay-font {
     font-family: 'Noto Sans JP', sans-serif;
@@ -30,56 +32,105 @@ $toast-dot-error: #ff5b78;
 #{$splash-root} {
     position: fixed;
     top: 0;
-    right: 30px;
+    right: 30px - $toast-shadow-space;
     z-index: 99999;
     opacity: 1;
-    pointer-events: auto;
+    pointer-events: none;
     user-select: none;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
     gap: 6px;
-    padding-top: 10px;
+    // Leave room for shadows inside the scrollable wrapper.
+    padding: 10px $toast-shadow-space $toast-shadow-space;
+    max-height: 75vh;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #ffffff4d transparent;
+    scrollbar-gutter: stable;
+
+    &.is-stacked {
+        gap: 4px;
+    }
 
     &.is-active {
         opacity: 1;
     }
 
     > div.ttdb_splash-content {
-        width: auto;
+        width: min(286px, calc(100vw - 40px));
+        box-sizing: border-box;
+        flex-shrink: 0;
         margin: 0;
-        padding: 8px 26px 8px 10px;
+        // Keep the same two rows through progress, retry, completion and stacking.
+        padding: 6px 6px 9px 8px;
         display: grid;
-        grid-template-columns: auto 1fr;
-        gap: 8px;
-        align-items: start;
+        grid-template-columns: 14px minmax(0, 1fr) auto 22px;
+        grid-template-rows: 20px 20px;
+        align-items: center;
         text-align: left;
         border-radius: 6px;
         color: #fff;
-        cursor: pointer;
+        cursor: default;
+        &.can-reveal { cursor: pointer; }
         font-feature-settings: 'tnum';
         backdrop-filter: blur(6px);
         letter-spacing: 0.5px;
-        box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45);
+        box-shadow: $toast-shadow;
         font-size: 0.86em;
+        line-height: 20px;
         opacity: 0;
         transition: opacity 0.22s ease, background-color 0.5s ease;
         pointer-events: auto;
-        max-width: 260px;
         position: relative;
         overflow: hidden;
 
-        &:has(> .toast__progress) {
+        > button {
+            z-index: 1;
+            display: grid;
+            place-items: center;
             box-sizing: border-box;
-            width: min(260px, calc(100vw - 40px));
-            padding-right: 12px;
-            padding-bottom: 11px;
+            height: 20px;
+            min-width: 0;
+            margin: 0;
+            border: 0;
+            background: transparent;
+            color: #d7dbe6;
+            cursor: pointer;
+            padding: 0 5px;
+            font: inherit;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: normal;
 
-            .toast__tag {
-                min-width: 3.5ch;
-                text-align: right;
-                font-variant-numeric: tabular-nums;
-            }
+            &:hover, &:focus-visible { color: #fff; }
+            &:disabled { opacity: 0.6; cursor: wait; }
+        }
+
+        > .toast__close {
+            grid-area: 1 / 4;
+            font-size: 17px;
+            font-weight: 400;
+            padding: 0;
+        }
+
+        > .toast__cancel {
+            grid-area: 1 / 3;
+            &:hover { color: #ff849b; }
+        }
+
+        > .toast__retry {
+            grid-area: 2 / 3 / 3 / -1;
+            justify-self: end;
+            padding-inline: 8px;
+            border-radius: 4px;
+            color: #fff;
+            background: #d91f46;
+            &:hover { background: #fe2c55; }
+        }
+
+        &:has(> .toast__retry) > .toast__body > .toast__summary {
+            grid-column-end: 2;
         }
 
         > .toast__progress {
@@ -119,9 +170,9 @@ $toast-dot-error: #ff5b78;
         }
 
         &.state-success {
-            @include ttdb-toast-state($toast-bg-success, #fff);
+            @include ttdb-toast-state($toast-bg-success, #99f5ca);
 
-            > span.toast__dot {
+            > span.toast__dot, > .toast__progress::before {
                 background-color: $toast-dot-success;
             }
         }
@@ -142,79 +193,81 @@ $toast-dot-error: #ff5b78;
             }
         }
 
+        > span.toast__dot, > span.toast__spinner {
+            grid-area: 1 / 1;
+            justify-self: center;
+        }
+
         > span.toast__dot {
             width: 8px;
             height: 8px;
-            border-radius: 999px;
-            margin-top: 4px;
+            border-radius: 50%;
             background-color: #ffffff66;
-            flex-shrink: 0;
         }
 
+        &.has-spinner > span.toast__dot { visibility: hidden; }
+
         > div.toast__body {
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
+            grid-area: 1 / 2 / -1 / -1;
+            display: grid;
+            grid-template: subgrid / subgrid;
+            align-self: stretch;
+            align-items: center;
             min-width: 0;
 
-            > div.toast__title,
-            > div.toast__detail,
-            > div.toast__meta {
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
+            > .toast__title, > .toast__summary {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                min-width: 0;
+                padding-inline: 6px;
+
+                > * {
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                }
             }
 
-            > div.toast__title {
+            .toast__titleText, .toast__detail {
+                flex: 1 1 0;
+            }
+
+            > .toast__title {
+                grid-area: 1 / 1;
                 font-weight: 600;
                 font-size: 0.95em;
                 letter-spacing: 0.4px;
-                display: flex;
-                align-items: baseline;
-                gap: 10px;
-
-                > span.toast__titleText {
-                    min-width: 0;
-                    flex: 1 1 auto;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-
-                > span.toast__tag {
-                    flex: 0 0 auto;
-                    font-weight: 600;
-                    font-size: 0.78em;
-                    letter-spacing: 0.9px;
-                    text-transform: uppercase;
-                    opacity: 0.9;
-                    color: #9aa3b2;
-                }
             }
 
-            > div.toast__detail {
+            .toast__tag {
+                flex: 0 0 auto;
+                font-size: 0.82em;
+                font-variant-numeric: tabular-nums;
+                text-transform: uppercase;
+                color: #9aa3b2;
+            }
+
+            > .toast__summary {
+                grid-area: 2 / 1 / 3 / -1;
+            }
+
+            .toast__detail {
                 color: #d7dbe6;
                 font-size: 0.85em;
             }
 
-            > div.toast__meta {
-                color: #9aa3b2;
-                font-size: 0.72em;
-                letter-spacing: 0.6px;
-                text-transform: uppercase;
+            .toast__meta {
+                max-width: 66%;
+                color: #aeb7c5;
+                font-size: 0.78em;
+                letter-spacing: 0.25px;
             }
         }
 
-        &.has-spinner > div.toast__body {
-            padding-right: 22px;
-        }
-
         > span.toast__spinner {
-            position: absolute;
-            top: 8px;
-            right: 8px;
-            width: 18px;
-            height: 18px;
+            width: 15px;
+            height: 15px;
             opacity: 0.85;
             background-repeat: no-repeat;
             background-position: center;

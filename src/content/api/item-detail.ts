@@ -1,10 +1,10 @@
 import { matchesPostId } from '@/content/extractors/media-identity';
 import { fetchMetadata } from '@/content/api/fetch-metadata';
 
-export const getItemDetailApiData = async (videoId) => {
+export const getItemDetailApiData = async (videoId, fresh = false) => {
 	if (!videoId) throw new Error('No video ID provided');
 	const url = `https://www.tiktok.com/api/item/detail/?aid=1988&itemId=${videoId}`;
-	const { response, body } = await fetchMetadata(url, 'Item detail API');
+	const { response, body } = await fetchMetadata(url, 'Item detail API', fresh);
 	let data = null;
 	try {
 		const cleaned = body

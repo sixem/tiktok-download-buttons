@@ -3,9 +3,8 @@
 // Both page blobs and fetched videos go through the downloads API so
 // Chromium can create the configured subfolder and report completion.
 
-import { TTDB } from '@/content/core/state';
-import { readVideoBlob, sendRuntimeMessage } from '@/content/utils';
-import { registerPendingDownloadSession } from '@/content/download/state/session-store';
+import { fetchVideo, sendRuntimeMessage } from '@/content/utils';
+import { registerPendingDownloadSession, type VideoRetry } from '@/content/download/state/session-store';
 import type { DownloadToastPresenter } from '@/content/download/ui/toast-presenter';
 import type { DownloadTag } from '@/types';
 
@@ -24,73 +23,68 @@ export const executeChromiumDownload = async ({
 	url,
 	filename,
 	subFolder,
-	toastId,
 	sourceTag,
 	attemptLabel,
-	isRetry = false,
+	allowDirect,
 	toastPresenter,
+	retry,
 	logDownload
 }: {
 	url: string;
 	filename: string;
 	subFolder: string;
-	toastId: string;
 	sourceTag: DownloadTag;
 	attemptLabel: string;
-	isRetry?: boolean;
+	allowDirect: boolean;
 	toastPresenter: DownloadToastPresenter;
+	retry: VideoRetry;
 	logDownload: any;
 }) => {
 	try {
 		// TikTok owns existing blob URLs. Never revoke those or fetch them
 		// a second time. Track only object URLs created by the extension.
 		let objectUrl: string | null = null;
+		let expectedSize: number | undefined;
 		if (!url.startsWith('blob:')) {
-			const probeResponse = await fetch(url, TTDB.headers);
-			const responseBlob = await readVideoBlob(probeResponse, toastPresenter.showDownloading);
-			if (!responseBlob) {
-				logDownload.warn(
-					`Attempt ${attemptLabel}: probe failed (${probeResponse.headers.get('Content-Type') || ''} - ${probeResponse.status})`
-				);
-				logDownload.warn(`Attempt ${attemptLabel}: download blocked (no tab fallback)`);
+			const result = await fetchVideo(url, toastPresenter.showDownloading, allowDirect, toastPresenter);
+			if (toastPresenter.signal.aborted) return;
+			if (result.kind === 'stalled') {
+				toastPresenter.showStalled(() => retry('manual'));
+				return;
+			}
+			if (result.kind === 'expired') return retry('expired');
+			if (result.kind === 'direct') expectedSize = result.expectedSize;
+			else if (result.kind === 'blob') objectUrl = URL.createObjectURL(result.blob);
+			else {
 				toastPresenter.showBlockedNoTabFallback();
 				return;
 			}
-
-			logDownload.info(`Attempt ${attemptLabel}: probe valid`, probeResponse);
-
-			objectUrl = URL.createObjectURL(responseBlob);
 		}
 
+		if (objectUrl) toastPresenter.showSaving();
+		else toastPresenter.setPending();
 		let response: any = null;
 		try {
 			response = await sendRuntimeMessage({
 				task: 'fileDownload',
 				url: objectUrl ?? url,
+				...(expectedSize && { expectedSize }),
 				filename,
+				...(toastPresenter.showSpeed && !objectUrl && { trackBytes: true }),
 				subFolder
 			});
 		} catch (error) {
 			logDownload.warn(`Attempt ${attemptLabel}: download request failed`, error);
 			revokeObjectUrl(objectUrl);
 			logDownload.warn(`Attempt ${attemptLabel}: download blocked (no tab fallback)`);
-			toastPresenter.showBlockedNoTabFallback();
+			toastPresenter.showBlockedNoTabFallback('START_FAILED');
 			return;
 		}
 
 		if (response?.success && typeof response.itemId === 'number') {
 			registerPendingDownloadSession({
 				itemId: response.itemId,
-				session: {
-					objectUrl,
-					// A fetched video already reached the save step. Don't restart its bar at zero.
-					onProgress: objectUrl ? undefined : toastPresenter.showDownloading,
-					toastId,
-					filename,
-					sourceTag,
-					originalUrl: url,
-					retry: objectUrl && !isRetry ? { method: 'chromium', subFolder } : null
-				},
+				session: { objectUrl, presenter: toastPresenter, terminalTag: sourceTag, retry },
 				safetyTimeoutMs: CHROMIUM_SAFETY_REVOKE_MS
 			});
 
@@ -102,13 +96,14 @@ export const executeChromiumDownload = async ({
 			return;
 		}
 
+		if (expectedSize && response?.success === false && !toastPresenter.signal.aborted) return retry('blocked');
 		logDownload.warn(`Attempt ${attemptLabel}: download failed`, response);
 		revokeObjectUrl(objectUrl);
 		logDownload.warn(`Attempt ${attemptLabel}: download blocked (no tab fallback)`);
-		toastPresenter.showBlockedNoTabFallback();
+		toastPresenter.showBlockedNoTabFallback('START_FAILED');
 	} catch (error) {
 		logDownload.error(`Attempt ${attemptLabel}: fetch error`, error);
 		logDownload.warn(`Attempt ${attemptLabel}: download blocked (no tab fallback)`);
-		toastPresenter.showBlockedNoTabFallback();
+		toastPresenter.showBlockedNoTabFallback('NETWORK_FAILED');
 	}
 };

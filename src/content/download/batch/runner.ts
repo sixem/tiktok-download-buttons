@@ -4,14 +4,18 @@
 // and timeout setup. State mutation and status handling stay in `session-store.ts`.
 
 import { TTDB } from '@/content/core/state';
+import { cancelBrowserDownload } from '@/content/download/state/messages';
+import { createTransferMeter } from '@/content/download/ui/transfer';
 import { IMAGE_BATCH } from '@/content/download/constants';
 import {
 	getStoredSetting,
 	normalizeAssetList,
 	sendRuntimeMessage
 } from '@/content/utils';
+import { createImageResolver } from '@/content/download/batch/refresh-image';
 import { imageBatchFilenameHelpers } from '@/content/download/batch/filename';
 import {
+	cancelBatch,
 	createBatchSession,
 	ensureImageBatchStatusListener,
 	finalizeBatchIfReady,
@@ -20,6 +24,7 @@ import {
 	waitForBatchSlot
 } from '@/content/download/batch/session-store';
 import {
+	renderCancelledToast,
 	renderFinalToast,
 	renderTimeoutToast,
 	renderProgressToast,
@@ -52,7 +57,7 @@ const normalizeAssets = (assets: DownloadableImageAsset[]) => {
 	});
 };
 
-const resolveSubFolder = async (provided?: string | null) => {
+export const resolveSubFolder = async (provided?: string | null) => {
 	if (typeof provided === 'string') {
 		return provided.trim();
 	}
@@ -69,6 +74,8 @@ const startSingleImageDownload = async (args: {
 	asset: DownloadableImageAsset;
 	subFolder: string;
 	logDownload: DownloadLogger;
+	resolveImage: ReturnType<typeof createImageResolver>;
+	rejected?: boolean;
 }) => {
 	const {
 		batchId,
@@ -83,27 +90,45 @@ const startSingleImageDownload = async (args: {
 	const filename = imageBatchFilenameHelpers.buildFilename(index, total, asset.url);
 
 	try {
+		const url = await args.resolveImage(asset.url, args.rejected);
+		if (!imageBatchStore.activeBatches.has(batchId)) return;
+		if (!url) {
+			batch.lastError = 'IMAGE_UNAVAILABLE';
+			batch.failed += 1;
+			return;
+		}
 		const rawResponse = await sendRuntimeMessage({
 			task: 'fileDownload',
 			image: true,
-			url: asset.url,
+			...(batch.stats && { trackBytes: true }),
+			url,
 			filename,
 			subFolder
 		});
-		if (!imageBatchStore.activeBatches.has(batchId)) return;
 		const response = (rawResponse || null) as DownloadStartResponse | null;
+		if (!imageBatchStore.activeBatches.has(batchId)) {
+			if (batch.cancelled && response?.success && typeof response.itemId === 'number') {
+				await cancelBrowserDownload(response.itemId);
+			}
+			return;
+		}
 
 		if (response?.success && typeof response.itemId === 'number') {
 			imageBatchStore.itemToBatch.set(response.itemId, batchId);
 			batch.pendingItemIds.add(response.itemId);
+			batch.retryItems.set(response.itemId, {
+				refreshed: !!args.rejected || url !== asset.url,
+				retry: (rejected) => startSingleImageDownload({ ...args, asset: { ...asset, url }, rejected })
+			});
 			logDownload.info('image download started', {
 				itemId: response.itemId,
 				filename,
-				url: asset.url
+				url
 			});
 			return;
 		}
 
+		batch.lastError = 'START_FAILED';
 		batch.failed += 1;
 		logDownload.warn('image download failed to start', {
 			index,
@@ -111,6 +136,7 @@ const startSingleImageDownload = async (args: {
 		});
 	} catch (error) {
 		if (!imageBatchStore.activeBatches.has(batchId)) return;
+		batch.lastError = 'START_FAILED';
 		batch.failed += 1;
 		logDownload.warn('image download request error', {
 			index,
@@ -119,10 +145,11 @@ const startSingleImageDownload = async (args: {
 	}
 };
 
-const createBatchId = () => `img-batch-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+const createBatchId = () => `img-batch-${crypto.randomUUID()}`;
 
 export const downloadImageBatch = async ({
 	assets,
+	postId,
 	subFolder = null
 }: DownloadImageBatchArgs) => {
 	ensureImageBatchStatusListener(imageBatchStore, {
@@ -138,10 +165,21 @@ export const downloadImageBatch = async ({
 		return;
 	}
 
-	const resolvedSubFolder = await resolveSubFolder(subFolder);
+	const [resolvedSubFolder, showSpeed] = await Promise.all([
+		resolveSubFolder(subFolder), getStoredSetting('download-show-speed').catch(() => false)
+	]);
 	const batchId = createBatchId();
+	const resolveImage = createImageResolver(postId);
 	const batch = createBatchSession(batchId, normalizedAssets.length);
 
+	if (showSpeed === true) batch.stats = { meter: createTransferMeter(), byId: new Map(), bytes: 0 };
+	batch.onCancel = async () => {
+		if (!imageBatchStore.activeBatches.has(batchId)) return;
+		// Detach first so interrupted statuses cannot launch replacements.
+		const ids = cancelBatch(imageBatchStore, batch);
+		const results = await Promise.all(ids.map(cancelBrowserDownload));
+		renderCancelledToast(batch, results.every(Boolean));
+	};
 	imageBatchStore.activeBatches.set(batchId, batch);
 	const checkIdle = () => {
 		if (!imageBatchStore.activeBatches.has(batchId)) return;
@@ -169,6 +207,7 @@ export const downloadImageBatch = async ({
 			total: normalizedAssets.length,
 			index: nextIndex,
 			asset: entry,
+			resolveImage,
 			subFolder: resolvedSubFolder,
 			logDownload
 		});

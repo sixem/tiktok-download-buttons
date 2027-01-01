@@ -18,13 +18,25 @@ vi.mock('@/content/download/filename', () => ({
 	getFileNameTemplate: mocks.getFileNameTemplateMock
 }));
 
-import { resolveDownloadAttempt } from '@/content/download/flow/resolve-download-attempt';
+import { refreshVideoUrl, resolveDownloadAttempt } from '@/content/download/flow/resolve-download-attempt';
 
 describe('resolveDownloadAttempt', () => {
 	beforeEach(() => {
 		mocks.getWebApiDataMock.mockReset();
 		mocks.getItemDetailApiDataMock.mockReset();
 		mocks.getFileNameTemplateMock.mockReset();
+	});
+
+	it('bypasses stale document metadata and discards expired, rejected and mismatched URLs on refresh', async () => {
+		const rejected = 'https://v.tiktokcdn.com/bad.mp4';
+		const fresh = 'https://v.tiktokcdn.com/good.mp4?item_id=123';
+		mocks.getItemDetailApiDataMock.mockResolvedValue({ video: { playAddr: [rejected] } });
+		mocks.getWebApiDataMock.mockResolvedValue({ id: '123', video: { playAddr: [
+			'https://v.tiktokcdn.com/wrong.mp4?item_id=456', 'https://v.tiktokcdn.com/old.mp4?expire=1', fresh
+		] } });
+		const url = await refreshVideoUrl({ videoId: '123', pageUrl: 'https://www.tiktok.com/@other/video/456' }, rejected);
+		expect(url).toBe(fresh);
+		expect(mocks.getWebApiDataMock).toHaveBeenCalledWith(expect.objectContaining({ videoApiId: '123', pageUrl: null }), true);
 	});
 
 	it('prefers the web API URL when available', async () => {
@@ -292,6 +304,8 @@ describe('resolveDownloadAttempt', () => {
 			env: { chromium: false }, nameTemplate: '{uploader} - {desc}',
 			candidates: { domVideoUrl: null, previewCachedUrl: null, previewWaitedUrl: null, previewWaitAttempted: true }
 		});
+		expect(mocks.getWebApiDataMock).toHaveBeenCalledWith(expect.objectContaining({ videoApiId: '123' }), true);
+		expect(mocks.getItemDetailApiDataMock).toHaveBeenCalledWith('123', true);
 		expect(mocks.getFileNameTemplateMock).toHaveBeenCalledWith({}, expect.objectContaining({
 			author: { uniqueId: 'creator' }, desc: 'Original caption'
 		}), '{uploader} - {desc}');

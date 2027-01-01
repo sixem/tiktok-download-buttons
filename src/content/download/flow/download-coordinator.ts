@@ -7,8 +7,7 @@
 import { TTDB, UTIL } from '@/content/core/state';
 import {
 	getRuntimeInfo,
-	getStoredSetting,
-	hashString
+	getStoredSetting
 } from '@/content/utils';
 import { executeChromiumDownload } from '@/content/download/execute/execute-chromium';
 import { executeFirefoxDownload } from '@/content/download/execute/execute-firefox';
@@ -16,7 +15,9 @@ import {
 	executeInPageFetchBlobFallback,
 	formatChainedDownloadTag
 } from '@/content/download/execute/in-page-fetch-fallback';
-import { ensureDownloadStatusListener } from '@/content/download/state/session-store';
+import { ensureDownloadStatusListener, type VideoRetry } from '@/content/download/state/session-store';
+import { refreshVideoUrl } from '@/content/download/flow/resolve-download-attempt';
+import { getMediaPostId, isUsableVideoUrl } from '@/content/extractors/media-identity';
 import { createDownloadToastPresenter } from '@/content/download/ui/toast-presenter';
 import type { DownloadTag } from '@/types';
 
@@ -32,19 +33,10 @@ type CoordinatorArgs = {
 	url: string;
 	filename: string;
 	attemptId?: string | number | null;
+	toastId?: string;
+	preparationSignal?: AbortSignal;
 	context?: DownloadContext | null;
 	sourceTag: DownloadTag;
-};
-
-const createToastId = ({
-	videoKey,
-	attemptId
-}: {
-	videoKey: string;
-	attemptId: string | number | null;
-}) => {
-	const keyHash = hashString(videoKey) || Date.now();
-	return `download-${keyHash}${attemptId ? `-${attemptId}` : ''}`;
 };
 
 const resolveSubFolder = async () => {
@@ -55,85 +47,21 @@ const resolveSubFolder = async () => {
 	return String(value).trim();
 };
 
-const ensureCoordinatorDownloadStatusListener = () => {
-	ensureDownloadStatusListener({
-		onRetryRequested: ({ session }) => {
-			const retryPresenter = createDownloadToastPresenter({
-				toastId: String(session.toastId),
-				filename: String(session.filename),
-				sourceTag: session.sourceTag || null
-			});
-
-			// A page anchor cannot request a relative path. Retry Chromium
-			// through the downloads API with the folder captured at click time.
-			if (session.retry?.method === 'chromium') {
-				retryPresenter.showRetryingInPageFetch();
-				void executeChromiumDownload({
-					url: session.originalUrl,
-					filename: session.filename,
-					subFolder: session.retry.subFolder,
-					toastId: session.toastId,
-					sourceTag: session.sourceTag,
-					attemptLabel: 'retry',
-					isRetry: true,
-					toastPresenter: retryPresenter,
-					logDownload: TTDB.LOG.ns('download')
-				});
-				return;
-			}
-
-			const chainedTag = formatChainedDownloadTag(session.sourceTag || null, 'BLOB');
-			void executeInPageFetchBlobFallback({
-				url: String(session.originalUrl || ''),
-				filename: String(session.filename || 'video.mp4'),
-				toastPresenter: retryPresenter,
-				toastTag: chainedTag,
-				sourceTag: session.sourceTag || null,
-				logDownload: TTDB.LOG?.ns?.('download')
-			}).then((started) => {
-				if (!started) {
-					retryPresenter.showTerminalStatus({ isComplete: false, tag: chainedTag });
-				}
-			});
-		},
-		onTerminalStatus: ({ itemId, state, error, session }) => {
-			const presenter = createDownloadToastPresenter({
-				toastId: String(session.toastId),
-				filename: String(session.filename),
-				sourceTag: session.sourceTag || null
-			});
-
-			const tag = session.terminalTag ?? session.sourceTag;
-			if (error === 'STATUS_UNAVAILABLE') {
-				presenter.showUnconfirmed(tag);
-			} else {
-				presenter.showTerminalStatus({ isComplete: state === 'complete', error, tag });
-			}
-
-			TTDB.LOG?.ns?.('download')?.info?.('Download status', {
-				itemId,
-				state,
-				error: error || null
-			});
-		}
-	});
-};
-
 export const startDownload = async ({
 	url,
 	filename,
 	attemptId = null,
+	toastId = `download-${crypto.randomUUID()}`,
+	preparationSignal,
 	context = null,
 	sourceTag
 }: CoordinatorArgs) => {
 	const logDownload = TTDB.LOG.ns('download');
 	const attemptLabel = attemptId ? `#${attemptId}` : 'unknown';
-	const videoKey = context?.videoKey ? String(context.videoKey) : '';
-	const toastId = createToastId({
-		videoKey,
-		attemptId
-	});
-	const [runtimeInfo, subFolder] = await Promise.all([getRuntimeInfo(), resolveSubFolder()]);
+	const [runtimeInfo, subFolder, showSpeed] = await Promise.all([
+		getRuntimeInfo(), resolveSubFolder(), getStoredSetting('download-show-speed').catch(() => false)
+	]);
+	if (preparationSignal?.aborted) return;
 	const isBlobUrl = typeof url === 'string' && url.startsWith('blob:');
 
 	const normalizedFilename = UTIL.sanitizeFilename(filename);
@@ -141,10 +69,11 @@ export const startDownload = async ({
 	const toastPresenter = createDownloadToastPresenter({
 		toastId,
 		filename: normalizedFilename,
-		sourceTag
+		sourceTag,
+		showSpeed: showSpeed === true
 	});
 
-	ensureCoordinatorDownloadStatusListener();
+	ensureDownloadStatusListener();
 
 	logDownload.info(`Attempt ${attemptLabel}: download begin`, {
 		url,
@@ -156,16 +85,62 @@ export const startDownload = async ({
 
 	toastPresenter.showDownloading();
 
-	const request = {
-		url,
-		filename: normalizedFilename,
-		subFolder,
-		toastId,
-		sourceTag,
-		attemptLabel,
-		toastPresenter,
-		logDownload
+	// Retries retain the clicked post, path and toast across SPA navigation.
+	const videoId = context?.videoId || getMediaPostId(url) || undefined;
+	type Attempt = 'initial' | 'refreshed' | 'fallback';
+	const run = async (currentUrl: string, attempt: Attempt = 'initial'): Promise<void> => {
+		if (toastPresenter.signal.aborted) return;
+		const blob = currentUrl.startsWith('blob:');
+		const usable = () => blob || isUsableVideoUrl(currentUrl, videoId);
+		const retry: VideoRetry = async (reason) => {
+			if (toastPresenter.signal.aborted) return;
+			const manual = reason === 'manual';
+			if (!manual && (attempt !== 'initial' || blob)) {
+				if (attempt === 'refreshed' && reason === 'blocked' && runtimeInfo.isFirefox && usable()) {
+					return run(currentUrl, 'fallback');
+				}
+				if (reason === 'expired') toastPresenter.showExpired();
+				else toastPresenter.showTerminalStatus({ isComplete: false, error: 'SERVER_FORBIDDEN' });
+				return;
+			}
+
+			toastPresenter.showRetryingInPageFetch();
+			const fresh = blob ? null : await refreshVideoUrl({ ...context, videoId }, currentUrl);
+			if (toastPresenter.signal.aborted) return;
+			// Never replay a known-expired link. An otherwise usable URL can still
+			// work on a different transport (e.g. Firefox's page fetch).
+			if (!fresh && (!usable() || reason === 'expired')) {
+				toastPresenter.showExpired();
+				return;
+			}
+			if (manual) return run(fresh || currentUrl);
+			// If the native Chromium request was blocked, use the checked page fetch
+			// for the replacement, including when it has a new signed URL.
+			if (runtimeInfo.isChromium && reason === 'blocked') return run(fresh || currentUrl, 'fallback');
+			return fresh ? run(fresh, 'refreshed') : run(currentUrl, 'fallback');
+		};
+
+		if (!usable()) return retry('expired');
+		const request = {
+			url: currentUrl,
+			filename: normalizedFilename,
+			subFolder,
+			sourceTag,
+			attemptLabel,
+			toastPresenter,
+			logDownload,
+			retry
+		};
+		if (runtimeInfo.isChromium) {
+			return executeChromiumDownload({ ...request, allowDirect: attempt !== 'fallback' });
+		}
+		if (attempt === 'fallback') {
+			const tag = formatChainedDownloadTag(sourceTag, 'BLOB');
+			const handled = await executeInPageFetchBlobFallback({ ...request, toastTag: tag });
+			if (!handled && !toastPresenter.signal.aborted) toastPresenter.showTerminalStatus({ isComplete: false, error: 'START_FAILED', tag });
+			return;
+		}
+		return executeFirefoxDownload({ ...request, pageUrl: context?.pageUrl || null });
 	};
-	if (runtimeInfo.isChromium) return executeChromiumDownload(request);
-	return executeFirefoxDownload({ ...request, pageUrl: context?.pageUrl || null });
+	return run(url);
 };

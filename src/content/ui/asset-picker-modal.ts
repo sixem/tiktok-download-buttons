@@ -41,6 +41,8 @@ export const openAssetPickerModal = (options: OpenAssetPickerOptions) => {
 	}
 
 	setEntriesFromAssets(normalizedAssets);
+	assetPickerState.onZip = options?.onZip ?? null;
+	dom.zipButton.hidden = !assetPickerState.onZip;
 	assetPickerState.onPrimary = typeof options?.onPrimary === 'function' ? options.onPrimary : null;
 	assetPickerState.primaryLabel = options?.primaryLabel || DEFAULT_PRIMARY_LABEL;
 	assetPickerState.closeOnPrimary = options?.closeOnPrimary !== false;

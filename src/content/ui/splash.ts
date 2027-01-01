@@ -6,7 +6,8 @@ import type {
 } from '@/types';
 
 const DEFAULT_TOAST_ID = 'global';
-const DEFAULT_META = 'Click to open downloads';
+// Dismissing an active notification never cancels the underlying operation.
+const dismissed = new Set<string>();
 
 type ToastPayload = {
 	title: string;
@@ -42,7 +43,8 @@ const updateWrapperState = () => {
 	const wrapper = SPLASH.wrapper;
 	if (!wrapper) return;
 
-	const hasToasts = !!wrapper.querySelector('div.ttdb_splash-content');
+	wrapper.classList.toggle('is-stacked', wrapper.childElementCount > 1);
+	const hasToasts = wrapper.childElementCount > 0;
 
 	if (hasToasts) {
 		wrapper.classList.add('is-active');
@@ -142,18 +144,25 @@ const ensureToastParts = (toast: HTMLElement) => {
 		title.appendChild(tag);
 	}
 
-	let detail = body.querySelector<HTMLDivElement>(':scope > div.toast__detail');
+	let summary = body.querySelector<HTMLDivElement>(':scope > div.toast__summary');
+	if (!summary) {
+		summary = document.createElement('div');
+		summary.classList.add('toast__summary');
+		body.appendChild(summary);
+	}
+
+	let detail = summary.querySelector<HTMLDivElement>(':scope > div.toast__detail');
 	if (!detail) {
 		detail = document.createElement('div');
 		detail.classList.add('toast__detail');
-		body.appendChild(detail);
+		summary.appendChild(detail);
 	}
 
-	let meta = body.querySelector<HTMLDivElement>(':scope > div.toast__meta');
+	let meta = summary.querySelector<HTMLDivElement>(':scope > div.toast__meta');
 	if (!meta) {
 		meta = document.createElement('div');
 		meta.classList.add('toast__meta');
-		body.appendChild(meta);
+		summary.appendChild(meta);
 	}
 
 	let spinner = toast.querySelector<HTMLSpanElement>(':scope > span.toast__spinner');
@@ -223,6 +232,32 @@ const setToastContent = (toast: HTMLElement, payload: ToastPayload, progress?: n
 	parts.spinner.style.display = payload.spinner ? '' : 'none';
 };
 
+const setToastAction = (toast: HTMLElement, label: 'Retry' | 'Cancel', action?: () => Promise<unknown>) => {
+	const name = `toast__${label.toLowerCase()}`;
+	let button = toast.querySelector<HTMLButtonElement>(`:scope > .${name}`);
+	if (!action) {
+		button?.remove();
+		return;
+	}
+	if (!button) {
+		button = document.createElement('button');
+		button.type = 'button';
+		button.className = name;
+		button.textContent = label;
+		toast.appendChild(button);
+	}
+	button.onclick = async (event) => {
+		event.stopPropagation();
+		if (button.disabled || !button.isConnected) return;
+		button.disabled = true;
+		try {
+			await action();
+		} finally {
+			button.disabled = false;
+		}
+	};
+};
+
 const clearToastTimer = (toastId: string) => {
 	if (!SPLASH.timers?.has(toastId)) return;
 
@@ -234,6 +269,7 @@ const hideToast = (toastId: string, toast: HTMLElement, callback: (() => void) |
 	clearToastTimer(toastId);
 
 	toast.classList.remove('is-visible');
+	toast.dataset.closing = 'true';
 
 	const removal = setTimeout(() => {
 		toast.remove();
@@ -283,11 +319,20 @@ const ensureToast = (toastId: string) => {
 	toast.dataset.toastId = toastId;
 	toast.textContent = '';
 
-	toast.addEventListener('click', () => {
-		chrome.runtime.sendMessage(chrome.runtime.id, {
-			task: 'fileShow'
-		});
-	});
+	const close = document.createElement('button');
+	close.type = 'button';
+	close.className = 'toast__close';
+	close.textContent = '×';
+	close.setAttribute('aria-label', 'Dismiss notification');
+	close.onclick = (event) => {
+		event.stopPropagation();
+		if (toast.dataset.active === 'true') {
+			dismissed.add(toastId);
+			if (dismissed.size > 512) dismissed.delete(dismissed.values().next().value);
+		}
+		hideToast(toastId, toast);
+	};
+	toast.appendChild(close);
 
 	wrapper.prepend(toast);
 	SPLASH.toasts.set(toastId, toast);
@@ -320,6 +365,10 @@ export const setupSplash = () => {
 		if (!wrapper) return false;
 
 		const toastId = getToastId(options);
+		if (dismissed.has(toastId)) {
+			if (!options.sticky) dismissed.delete(toastId);
+			return false;
+		}
 		const toast = ensureToast(toastId);
 
 		if (!toast) return false;
@@ -327,14 +376,41 @@ export const setupSplash = () => {
 		const state = typeof options.state === 'number' ? options.state : 0;
 		setToastState(toast, state);
 		const payload = resolveToastPayload(message, options);
-		payload.meta = options.hideMeta ? null : (payload.meta || DEFAULT_META);
+		payload.meta = options.hideMeta ? null : (payload.meta || (typeof options.revealId === 'number' ? 'Show in folder' : null));
 		setToastContent(toast, payload, options.progress);
+		toast.dataset.active = String(!!options.sticky);
+		setToastAction(toast, 'Retry', options.onRetry);
+		setToastAction(toast, 'Cancel', options.onCancel);
+		const revealId = options.revealId;
+		toast.title = typeof revealId === 'number' ? 'Show in folder' : '';
+		toast.onclick = typeof revealId === 'number' ? () => {
+			chrome.runtime.sendMessage({ task: 'fileShow', itemId: revealId });
+		} : null;
+		toast.classList.toggle('can-reveal', typeof revealId === 'number');
+		const body = toast.querySelector<HTMLElement>('.toast__body');
+		if (typeof revealId === 'number') {
+			body.tabIndex = 0;
+			body.setAttribute('role', 'button');
+			body.setAttribute('aria-label', `Show in folder, ${payload.detail || payload.title}`);
+			body.onkeydown = event => {
+				if (event.key !== 'Enter' && event.key !== ' ') return;
+				event.preventDefault();
+				event.stopPropagation();
+				toast.click();
+			};
+		} else if (body.hasAttribute('tabindex')) {
+			body.removeAttribute('tabindex');
+			body.removeAttribute('role');
+			body.removeAttribute('aria-label');
+			body.onkeydown = null;
+		}
 
 		updateWrapperState();
 
+		delete toast.dataset.closing;
 		if (!toast.classList.contains('is-visible')) {
 			requestAnimationFrame(() => {
-				toast.classList.add('is-visible');
+				if (!toast.dataset.closing) toast.classList.add('is-visible');
 			});
 		}
 

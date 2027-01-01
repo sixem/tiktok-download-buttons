@@ -42,15 +42,15 @@ export const closeAssetPickerModal = () => {
 	document.body.classList.remove(BODY_OPEN_CLASS);
 };
 
-const handlePrimaryAction = () => {
+const handlePrimaryAction = (zip = false) => {
 	const dom = assetPickerState.dom;
 	if (!dom) return;
 
 	const selectedAssets = getSelectedEntries().map((entry) => entry.asset);
 	if (!selectedAssets.length) return;
 
-	if (typeof assetPickerState.onPrimary === 'function') {
-		const onPrimary = assetPickerState.onPrimary;
+	const onPrimary = zip ? assetPickerState.onZip : assetPickerState.onPrimary;
+	if (typeof onPrimary === 'function') {
 		if (assetPickerState.closeOnPrimary) {
 			closeAssetPickerModal();
 		}
@@ -143,6 +143,7 @@ export const attachAssetPickerDomListeners = () => {
 		updateStatus();
 	});
 
+	dom.zipButton.addEventListener('click', () => handlePrimaryAction(true));
 	dom.primaryButton.addEventListener('click', () => {
 		handlePrimaryAction();
 	});

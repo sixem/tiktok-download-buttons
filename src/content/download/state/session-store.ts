@@ -7,48 +7,26 @@
 
 import { TTDB } from '@/content/core/state';
 import { PENDING_DOWNLOAD } from '@/content/download/constants';
-import { isDownloadUpdate } from '@/content/download/state/messages';
-import type { DownloadTag } from '@/types';
+import { isDownloadUpdate, isRejectedLink } from '@/content/download/state/messages';
+import type { DownloadToastPresenter } from '@/content/download/ui/toast-presenter';
+
+export type VideoRetry = (reason: 'manual' | 'expired' | 'blocked') => Promise<void>;
 
 export type PendingDownloadSession = {
 	objectUrl: string | null;
 	lastUpdate: number;
-	onProgress?: (percent: number) => void;
-	terminalTag?: string;
-	toastId: string;
-	filename: string;
-	sourceTag: DownloadTag;
-	originalUrl: string;
-	retry: { method: 'chromium'; subFolder: string } | { method: 'in-page' } | null;
+	presenter: DownloadToastPresenter;
+	terminalTag: string | null;
+	retry: VideoRetry;
 	revokeTimerId: number | null;
-};
-
-type DownloadStatusTerminalPayload = {
-	itemId: number;
-	state: string;
-	error: unknown;
-	session: PendingDownloadSession;
-};
-
-type DownloadStatusRetryPayload = {
-	itemId: number;
-	error: unknown;
-	session: PendingDownloadSession;
-};
-
-type DownloadStatusHandlers = {
-	onTerminalStatus?: (payload: DownloadStatusTerminalPayload) => void;
-	onRetryRequested?: (payload: DownloadStatusRetryPayload) => void;
 };
 
 const globalState = globalThis as any;
 
 // Store on `globalThis` so hot reload/content reinjection can keep state.
 const pendingDownloadSessions: Map<number, PendingDownloadSession> = globalState.__ttdbPendingDownloadObjectUrls || new Map();
-const statusHandlers: DownloadStatusHandlers = globalState.__ttdbDownloadStatusHandlers || {};
 
 globalState.__ttdbPendingDownloadObjectUrls = pendingDownloadSessions;
-globalState.__ttdbDownloadStatusHandlers = statusHandlers;
 
 const clearSessionResources = (session: PendingDownloadSession) => {
 	if (session.revokeTimerId !== null) {
@@ -65,21 +43,14 @@ const clearSessionResources = (session: PendingDownloadSession) => {
 };
 
 const dropSession = (itemId: number, session: PendingDownloadSession) => {
+	session.presenter.unbind();
 	clearSessionResources(session);
 	pendingDownloadSessions.delete(itemId);
 };
 
-const shouldRetryWithInPageFetch = (error: unknown) => {
-	if (!error) return false;
-	const text = String(error).toUpperCase();
-	return text.includes('SERVER_FORBIDDEN') || text.includes('FORBIDDEN');
-};
-
 const expireSession = (itemId: number, session: PendingDownloadSession) => {
 	dropSession(itemId, session);
-	statusHandlers.onTerminalStatus?.({
-		itemId, state: 'error', error: 'STATUS_UNAVAILABLE', session
-	});
+	session.presenter.showUnconfirmed(session.terminalTag);
 };
 
 export const prunePendingDownloadSessions = (reason: string) => {
@@ -123,18 +94,11 @@ export const registerPendingDownloadSession = ({
 	};
 	pending.revokeTimerId = setTimeout(checkIdle, safetyTimeoutMs);
 	pendingDownloadSessions.set(itemId, pending);
+	pending.presenter.bind(itemId);
 	prunePendingDownloadSessions('register');
 };
 
-export const ensureDownloadStatusListener = (handlers: DownloadStatusHandlers = {}) => {
-	if (typeof handlers.onTerminalStatus === 'function') {
-		statusHandlers.onTerminalStatus = handlers.onTerminalStatus;
-	}
-
-	if (typeof handlers.onRetryRequested === 'function') {
-		statusHandlers.onRetryRequested = handlers.onRetryRequested;
-	}
-
+export const ensureDownloadStatusListener = () => {
 	if (globalState.__ttdbDownloadStatusListenerInstalled) return;
 	globalState.__ttdbDownloadStatusListenerInstalled = true;
 
@@ -145,17 +109,26 @@ export const ensureDownloadStatusListener = (handlers: DownloadStatusHandlers = 
 		if (!session) return;
 		if (data.task === 'downloadProgress') {
 			session.lastUpdate = Date.now();
-			if (data.percent !== null) session.onProgress?.(data.percent);
+			session.presenter.onNativeUpdate(data, !!session.objectUrl || session.terminalTag === 'ZIP');
 			return;
 		}
 
 		const { state, error } = data;
 		dropSession(itemId, session);
-		if (state === 'error' && shouldRetryWithInPageFetch(error) && session.originalUrl && session.retry) {
-			statusHandlers.onRetryRequested?.({ itemId, error, session });
+		const { presenter, terminalTag: tag } = session;
+		if (error === 'STATUS_UNAVAILABLE') {
+			presenter.showUnconfirmed(tag);
+			return;
+		}
+		if (state === 'error' && error === 'RETRY_STALLED' && !presenter.signal.aborted) {
+			void session.retry('manual');
+			return;
+		}
+		if (state === 'error' && isRejectedLink(error) && !presenter.signal.aborted) {
+			void session.retry('blocked');
 			return;
 		}
 
-		statusHandlers.onTerminalStatus?.({ itemId, state, error, session });
+		presenter.showTerminalStatus({ itemId, isComplete: state === 'complete', error, tag });
 	});
 };
